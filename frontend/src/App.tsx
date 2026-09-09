@@ -1,4 +1,4 @@
-import React, { useState, Suspense, lazy } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { Navbar } from './components/Navbar';
 import { Login } from './pages/Login';
 import { Bill } from './types';
@@ -27,6 +27,16 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [editingBillId, setEditingBillId] = useState<number | null>(null);
   const [viewingBill, setViewingBill] = useState<Bill | null>(null);
+
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      if (!localStorage.getItem('vicky_garage_auth_token')) {
+        setIsAuthenticated(false);
+      }
+    };
+    window.addEventListener('auth:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
+  }, []);
 
   const handleLoginSuccess = (token: string, user: any) => {
     localStorage.setItem('vicky_garage_auth_token', token);

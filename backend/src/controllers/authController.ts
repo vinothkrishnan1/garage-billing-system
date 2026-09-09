@@ -30,7 +30,7 @@ export const loginUser = async (req: Request, res: Response): Promise<void> => {
         name: "Vicky's Garage Admin"
       };
 
-      const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
+      const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '365d' });
 
       res.status(200).json({
         success: true,

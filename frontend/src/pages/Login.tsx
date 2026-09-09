@@ -57,7 +57,7 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
           
           {/* Company Logo Centered */}
           <div className="flex flex-col items-center justify-center text-center">
-            <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl bg-slate-800/80 p-2.5 border border-slate-700/60 shadow-lg flex items-center justify-center overflow-hidden">
+            <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl bg-white p-2 border border-slate-200 shadow-xl flex items-center justify-center overflow-hidden">
               <img
                 src="/garage-logo.png"
                 alt="Vicky's Garage Logo"

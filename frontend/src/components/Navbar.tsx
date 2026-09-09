@@ -31,7 +31,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, onQuick
             onClick={() => setActiveTab('dashboard')}
           >
             {/* Company Logo Image */}
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-slate-800 p-1 border border-slate-700/80 shadow-md flex items-center justify-center shrink-0 overflow-hidden">
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white p-1 border border-slate-200 shadow-md flex items-center justify-center shrink-0 overflow-hidden">
               <img
                 src="/garage-logo.png"
                 alt="Vicky's Garage Logo"

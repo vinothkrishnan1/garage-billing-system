@@ -22,7 +22,7 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response Interceptor: Handle 401 Unauthorized globally
+// Response Interceptor: Handle 401 Unauthorized cleanly without refreshing page
 api.interceptors.response.use(
   (response) => response,
   (error) => {
@@ -30,9 +30,8 @@ api.interceptors.response.use(
       // Clear expired or invalid credentials
       localStorage.removeItem('vicky_garage_auth_token');
       localStorage.removeItem('vicky_garage_user');
-      if (window.location.pathname !== '/') {
-        window.location.reload();
-      }
+      // Emit silent custom event for React state handling; NEVER reload the browser page automatically
+      window.dispatchEvent(new Event('auth:unauthorized'));
     }
     return Promise.reject(error);
   }
