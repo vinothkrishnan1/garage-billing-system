@@ -5,7 +5,11 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "postinstall": "npm rebuild sqlite3 --build-from-source"
+  },
+  "engines": {
+    "node": "20.x"
   },
   "dependencies": {
     "@libsql/client": "^0.17.4",
