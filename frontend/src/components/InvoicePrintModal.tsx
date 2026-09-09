@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Printer, Download, FileText } from 'lucide-react';
+import { X, Share2, Download, FileText } from 'lucide-react';
 import { Bill } from '../types';
 import { InvoiceDocument } from './InvoiceDocument';
 import { formatBillNo } from '../utils/format';
@@ -12,36 +12,75 @@ interface InvoicePrintModalProps {
 
 export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({ bill, onClose }) => {
   const [isExporting, setIsExporting] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
 
-  const handlePrint = () => {
-    window.print();
+  const getPdfBlob = async (): Promise<Blob | null> => {
+    const element = document.getElementById('printable-invoice');
+    if (!element) {
+      alert('Invoice element not found. Please try again.');
+      return null;
+    }
+    const html = element.outerHTML;
+    return await generateInvoicePdf(html);
+  };
+
+  const triggerDownload = (blob: Blob, fileName: string) => {
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
+  };
+
+  const handleShare = async () => {
+    const fileName = `Bill_${bill.vehicle_number.replace(/\s+/g, '_')}.pdf`;
+    let blob: Blob | null = null;
+    try {
+      setIsSharing(true);
+      blob = await getPdfBlob();
+      if (!blob) return;
+
+      const file = new File([blob], fileName, { type: 'application/pdf' });
+
+      // Check if navigator.canShare with files is supported
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: `Bill #${formatBillNo(bill.bill_no)}`
+        });
+      } else {
+        alert('Native file sharing is not supported by your browser/device. The PDF file will be downloaded so you can share it manually.');
+        triggerDownload(blob, fileName);
+      }
+    } catch (err: any) {
+      if (err.name === 'AbortError') {
+        // User closed or cancelled the share sheet
+        return;
+      }
+      console.error('File share error:', err);
+      alert('Failed to share PDF file. Downloading PDF instead.');
+      if (blob) {
+        triggerDownload(blob, fileName);
+      }
+    } finally {
+      setIsSharing(false);
+    }
   };
 
   const handleDownloadPDF = async () => {
     try {
       setIsExporting(true);
-      const element = document.getElementById('printable-invoice');
-      if (!element) {
-        alert('Invoice element not found. Please try again.');
-        return;
-      }
+      const fileName = `Bill_${bill.vehicle_number.replace(/\s+/g, '_')}.pdf`;
+      const blob = await getPdfBlob();
+      if (!blob) return;
 
-      const html = element.outerHTML;
-      const blob = await generateInvoicePdf(html);
-
-      // Create a download link and trigger it
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      // link.download = `Bill_${formatBillNo(bill.bill_no)}_${bill.vehicle_number.replace(/\s+/g, '_')}.pdf`;
-      link.download = `Bill_${bill.vehicle_number.replace(/\s+/g, '_')}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
+      triggerDownload(blob, fileName);
     } catch (err) {
       console.error('PDF export error:', err);
-      alert('Failed to generate PDF. You can also use the Print button to Save as PDF.');
+      alert('Failed to generate PDF. Please try downloading again.');
     } finally {
       setIsExporting(false);
     }
@@ -64,20 +103,21 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({ bill, onCl
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:space-x-3 w-full sm:w-auto mt-2 sm:mt-0">
-            {/* Print Button */}
+            {/* Share Button */}
             <button
-              onClick={handlePrint}
-              className="flex items-center space-x-2 bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors shadow-sm"
+              onClick={handleShare}
+              disabled={isSharing || isExporting}
+              className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors shadow-sm disabled:opacity-50"
             >
-              <Printer className="w-4 h-4" />
-              <span>Print</span>
+              <Share2 className="w-4 h-4" />
+              <span>{isSharing ? 'Sharing PDF...' : 'Share'}</span>
             </button>
 
             {/* Download PDF */}
             <button
               onClick={handleDownloadPDF}
-              disabled={isExporting}
-              className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors shadow-sm disabled:opacity-50"
+              disabled={isExporting || isSharing}
+              className="flex items-center space-x-2 bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors shadow-sm disabled:opacity-50"
             >
               <Download className="w-4 h-4" />
               <span>{isExporting ? 'Generating PDF...' : 'Download PDF'}</span>
@@ -101,7 +141,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({ bill, onCl
         {/* Modal Footer */}
         <div className="px-6 py-3 bg-white border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
           <div>
-            <span>Print ready A4 paper format</span>
+            <span>PDF invoice document ready for sharing</span>
           </div>
           <button
             onClick={onClose}
@@ -115,3 +155,4 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({ bill, onCl
     </div>
   );
 };
+

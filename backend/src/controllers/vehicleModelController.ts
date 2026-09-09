@@ -1,0 +1,117 @@
+import { Request, Response } from 'express';
+import { dbAll, dbGet, dbRun } from '../db/database';
+
+// Helper to normalize vehicle model names for duplicate checks
+export const normalizeVehicleModelName = (name: string): string => {
+  return name.trim().replace(/\s+/g, ' ').toUpperCase();
+};
+
+export const getVehicleModels = async (req: Request, res: Response) => {
+  try {
+    const search = (req.query.search as string) || '';
+    let sql = 'SELECT * FROM vehicle_models';
+    let params: any[] = [];
+    if (search) {
+      sql += ' WHERE name LIKE ?';
+      params.push(`%${search}%`);
+    }
+    sql += ' ORDER BY name ASC';
+    const models = await dbAll(sql, params);
+    res.json({ success: true, data: models });
+  } catch (error: any) {
+    console.error('Vehicle Model Controller Error:', error);
+    res.status(500).json({ success: false, message: 'An error occurred while processing your request.' });
+  }
+};
+
+export const getVehicleModelById = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const model = await dbGet('SELECT * FROM vehicle_models WHERE id = ?', [id]);
+    if (!model) {
+      return res.status(404).json({ success: false, message: 'Vehicle model not found' });
+    }
+    res.json({ success: true, data: model });
+  } catch (error: any) {
+    console.error('Vehicle Model Controller Error:', error);
+    res.status(500).json({ success: false, message: 'An error occurred while processing your request.' });
+  }
+};
+
+export const createVehicleModel = async (req: Request, res: Response) => {
+  try {
+    const { name } = req.body;
+    if (!name || typeof name !== 'string' || name.trim() === '') {
+      return res.status(400).json({ success: false, message: 'Vehicle Model Name is required' });
+    }
+
+    const cleanName = normalizeVehicleModelName(name);
+    const existing = await dbGet('SELECT id FROM vehicle_models WHERE name = ?', [cleanName]);
+    if (existing) {
+      return res.status(400).json({ success: false, message: 'Vehicle model already exists' });
+    }
+
+    const result = await dbRun(
+      'INSERT INTO vehicle_models (name) VALUES (?)',
+      [cleanName]
+    );
+
+    const newModel = await dbGet('SELECT * FROM vehicle_models WHERE id = ?', [result.lastID]);
+    res.status(201).json({ success: true, data: newModel });
+  } catch (error: any) {
+    console.error('Vehicle Model Controller Error:', error);
+    res.status(500).json({ success: false, message: 'An error occurred while processing your request.' });
+  }
+};
+
+export const updateVehicleModel = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { name } = req.body;
+
+    const existing = await dbGet('SELECT * FROM vehicle_models WHERE id = ?', [id]);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Vehicle model not found' });
+    }
+
+    if (!name || typeof name !== 'string' || name.trim() === '') {
+      return res.status(400).json({ success: false, message: 'Vehicle Model Name is required' });
+    }
+
+    const cleanName = normalizeVehicleModelName(name);
+
+    if (cleanName !== existing.name) {
+      const dup = await dbGet('SELECT id FROM vehicle_models WHERE name = ? AND id != ?', [cleanName, id]);
+      if (dup) {
+        return res.status(400).json({ success: false, message: 'Another vehicle model with this name already exists' });
+      }
+    }
+
+    await dbRun(
+      'UPDATE vehicle_models SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [cleanName, id]
+    );
+
+    const updated = await dbGet('SELECT * FROM vehicle_models WHERE id = ?', [id]);
+    res.json({ success: true, data: updated });
+  } catch (error: any) {
+    console.error('Vehicle Model Controller Error:', error);
+    res.status(500).json({ success: false, message: 'An error occurred while processing your request.' });
+  }
+};
+
+export const deleteVehicleModel = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const existing = await dbGet('SELECT * FROM vehicle_models WHERE id = ?', [id]);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Vehicle model not found' });
+    }
+
+    await dbRun('DELETE FROM vehicle_models WHERE id = ?', [id]);
+    res.json({ success: true, message: 'Vehicle model deleted successfully' });
+  } catch (error: any) {
+    console.error('Vehicle Model Controller Error:', error);
+    res.status(500).json({ success: false, message: 'An error occurred while processing your request.' });
+  }
+};

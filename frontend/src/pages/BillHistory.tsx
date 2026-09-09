@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { fetchBills, deleteBill, fetchBillById } from '../services/api';
+import { fetchBills, deleteBill, fetchBillById, markPaymentPaidApi } from '../services/api';
 import { Bill } from '../types';
 import { InvoicePrintModal } from '../components/InvoicePrintModal';
-import { Search, Edit, Trash2, Printer, RefreshCw } from 'lucide-react';
+import { Search, Edit, Trash2, Printer, RefreshCw, CheckCircle, AlertCircle } from 'lucide-react';
 import { formatBillNo } from '../utils/format';
 
 interface BillHistoryProps {
@@ -21,6 +21,8 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
   // Selected bill for print modal
   const [selectedBillForPrint, setSelectedBillForPrint] = useState<Bill | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
+  const [markPaidConfirmBill, setMarkPaidConfirmBill] = useState<Bill | null>(null);
+  const [markingPaid, setMarkingPaid] = useState(false);
 
   useEffect(() => {
     loadBills();
@@ -69,6 +71,20 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
     }
   };
 
+  const handleConfirmMarkPaid = async () => {
+    if (!markPaidConfirmBill || !markPaidConfirmBill.id) return;
+    try {
+      setMarkingPaid(true);
+      await markPaymentPaidApi(markPaidConfirmBill.id);
+      setMarkPaidConfirmBill(null);
+      await loadBills();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to mark payment as received');
+    } finally {
+      setMarkingPaid(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
 
@@ -77,7 +93,7 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
         <div>
           <h1 className="text-xl font-bold text-slate-900">Billing History & Invoice Management</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Search, filter, view, edit, print, or re-export bills created in Vicky's Garage.
+            Search, filter, view, edit, print, or mark payments received for bills in Vicky's Garage.
           </p>
         </div>
 
@@ -155,87 +171,152 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
           <table className="w-full text-left text-sm text-slate-600">
             <thead className="bg-slate-800 text-white font-bold uppercase text-xs">
               <tr>
-                <th className="px-6 py-3">Bill No</th>
-                <th className="px-6 py-3">Date</th>
-                <th className="px-6 py-3">Vehicle No</th>
-                <th className="px-6 py-3">Model</th>
-                <th className="px-6 py-3">Customer Name</th>
-                <th className="px-6 py-3">Mobile</th>
-                <th className="px-6 py-3 text-right">Total Amount</th>
-                <th className="px-6 py-3 text-right">Balance</th>
-                <th className="px-6 py-3 text-center">Actions</th>
+                <th className="px-5 py-3">Bill No</th>
+                <th className="px-5 py-3">Date</th>
+                <th className="px-5 py-3">Vehicle No</th>
+                <th className="px-5 py-3">Model</th>
+                <th className="px-5 py-3">Customer Name</th>
+                <th className="px-5 py-3 text-right">Bill Amount</th>
+                <th className="px-5 py-3 text-center">Payment Status</th>
+                <th className="px-5 py-3 text-center">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 font-medium">
               {loading ? (
                 <tr>
-                  <td colSpan={9} className="px-6 py-8 text-center text-slate-400">Loading bills history...</td>
+                  <td colSpan={8} className="px-6 py-8 text-center text-slate-400">Loading bills history...</td>
                 </tr>
               ) : bills.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-6 py-8 text-center text-slate-400">No invoices match your search criteria.</td>
+                  <td colSpan={8} className="px-6 py-8 text-center text-slate-400">No invoices match your search criteria.</td>
                 </tr>
               ) : (
-                bills.map((bill) => (
-                  <tr key={bill.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-6 py-4 font-bold text-indigo-900">#{formatBillNo(bill.bill_no)}</td>
-                    <td className="px-6 py-4">{bill.bill_date}</td>
-                    <td className="px-6 py-4 font-bold text-slate-900 uppercase">{bill.vehicle_number}</td>
-                    <td className="px-6 py-4 uppercase text-xs">{bill.vehicle_model || '-'}</td>
-                    <td className="px-6 py-4 uppercase">{bill.customer_name}</td>
-                    <td className="px-6 py-4 text-xs">{bill.mobile_number}</td>
-                    <td className="px-6 py-4 text-right font-extrabold text-slate-900">
-                      ₹ {bill.total_amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                    </td>
-                    <td className="px-6 py-4 text-right font-bold text-blue-900">
-                      ₹ {bill.balance_amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                    </td>
-                    <td className="px-6 py-4 text-center">
-                      <div className="flex items-center justify-center space-x-1">
+                bills.map((bill) => {
+                  const isPaid = bill.balance_amount <= 0;
 
-                        {/* View & Print Modal */}
-                        <button
-                          onClick={() => handleOpenPrintModal(bill.id!)}
-                          className="p-1.5 text-indigo-600 hover:text-indigo-900 hover:bg-indigo-50 rounded-lg transition-colors"
-                          title="View / Print PDF"
-                        >
-                          <Printer className="w-4 h-4" />
-                        </button>
+                  return (
+                    <tr key={bill.id} className="hover:bg-slate-50 transition-colors">
+                      <td className="px-5 py-4 font-bold text-indigo-900">#{formatBillNo(bill.bill_no)}</td>
+                      <td className="px-5 py-4 text-xs">{bill.bill_date}</td>
+                      <td className="px-5 py-4 font-bold text-slate-900 uppercase">{bill.vehicle_number}</td>
+                      <td className="px-5 py-4 uppercase text-xs">{bill.vehicle_model || '-'}</td>
+                      <td className="px-5 py-4 uppercase">{bill.customer_name}</td>
+                      <td className="px-5 py-4 text-right font-extrabold text-slate-900">
+                        ₹ {bill.total_amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </td>
 
-                        {/* Edit Bill */}
-                        <button
-                          onClick={() => onEditBill(bill.id!)}
-                          className="p-1.5 text-amber-600 hover:text-amber-900 hover:bg-amber-50 rounded-lg transition-colors"
-                          title="Edit Bill"
-                        >
-                          <Edit className="w-4 h-4" />
-                        </button>
+                      {/* Payment Status Badge */}
+                      <td className="px-5 py-4 text-center">
+                        {isPaid ? (
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                            <CheckCircle className="w-3.5 h-3.5 mr-1 text-emerald-600" />
+                            Paid
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-extrabold bg-amber-100 text-amber-800 border border-amber-200">
+                            <AlertCircle className="w-3.5 h-3.5 mr-1 text-amber-600" />
+                            Due (₹{bill.balance_amount.toLocaleString('en-IN')})
+                          </span>
+                        )}
+                      </td>
 
-                        {/* Delete Bill */}
-                        <button
-                          onClick={() => setDeleteConfirmId(bill.id!)}
-                          className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
-                          title="Delete Bill"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                      {/* Row Actions */}
+                      <td className="px-5 py-4 text-center">
+                        <div className="flex items-center justify-center space-x-1.5">
 
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                          {/* Mark Payment Received Button for Due Bills */}
+                          {!isPaid && (
+                            <button
+                              onClick={() => setMarkPaidConfirmBill(bill)}
+                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs inline-flex items-center space-x-1"
+                              title="Mark Payment Received"
+                            >
+                              <CheckCircle className="w-3.5 h-3.5" />
+                              <span>Mark Payment Received</span>
+                            </button>
+                          )}
+
+                          {/* View & Share PDF Modal */}
+                          <button
+                            onClick={() => handleOpenPrintModal(bill.id!)}
+                            className="p-1.5 text-indigo-600 hover:text-indigo-900 hover:bg-indigo-50 rounded-lg transition-colors"
+                            title="View / Share PDF"
+                          >
+                            <Printer className="w-4 h-4" />
+                          </button>
+
+                          {/* Edit Bill */}
+                          <button
+                            onClick={() => onEditBill(bill.id!)}
+                            className="p-1.5 text-amber-600 hover:text-amber-900 hover:bg-amber-50 rounded-lg transition-colors"
+                            title="Edit Bill"
+                          >
+                            <Edit className="w-4 h-4" />
+                          </button>
+
+                          {/* Delete Bill */}
+                          <button
+                            onClick={() => setDeleteConfirmId(bill.id!)}
+                            className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
+                            title="Delete Bill"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Printable Invoice Modal */}
+      {/* Printable / Share Invoice Modal */}
       {selectedBillForPrint && (
         <InvoicePrintModal
           bill={selectedBillForPrint}
           onClose={() => setSelectedBillForPrint(null)}
         />
+      )}
+
+      {/* Payment Confirmation Modal */}
+      {markPaidConfirmBill && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full border border-slate-200">
+            <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto mb-3">
+              <CheckCircle className="w-6 h-6" />
+            </div>
+            <h3 className="text-lg font-bold text-slate-900 text-center">Confirm Payment Received</h3>
+            <p className="text-sm text-slate-600 text-center mt-2">
+              Mark payment of <span className="font-extrabold text-emerald-700">₹{markPaidConfirmBill.balance_amount.toLocaleString('en-IN')}</span> as received for <span className="font-bold">Bill #{formatBillNo(markPaidConfirmBill.bill_no)}</span> ({markPaidConfirmBill.vehicle_number})?
+            </p>
+            <p className="text-xs text-slate-400 text-center mt-1">
+              This will update the status to Paid and adjust all system reports automatically.
+            </p>
+
+            <div className="flex flex-col sm:flex-row justify-end space-y-2 sm:space-y-0 sm:space-x-3 mt-6">
+              <button
+                type="button"
+                onClick={() => setMarkPaidConfirmBill(null)}
+                disabled={markingPaid}
+                className="w-full sm:w-auto px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-lg transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmMarkPaid}
+                disabled={markingPaid}
+                className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg transition-colors shadow-sm disabled:opacity-50"
+              >
+                {markingPaid ? 'Updating...' : 'Confirm Payment Received'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Delete Confirmation Dialog */}
@@ -267,3 +348,4 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
     </div>
   );
 };
+

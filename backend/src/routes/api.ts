@@ -15,12 +15,20 @@ import {
   deleteCustomer
 } from '../controllers/customerController';
 import {
+  getVehicleModels,
+  getVehicleModelById,
+  createVehicleModel,
+  updateVehicleModel,
+  deleteVehicleModel
+} from '../controllers/vehicleModelController';
+import {
   getNextBillNo,
   getBills,
   getBillById,
   createBill,
   updateBill,
   deleteBill,
+  markPaymentPaid,
   getDashboardStats,
   generatePdf
 } from '../controllers/billController';
@@ -32,6 +40,12 @@ import {
   deleteExpense,
   getExpenseSummary
 } from '../controllers/expenseController';
+import {
+  getAnalyticsSummary,
+  getProductWeeklyPerformance,
+  getProductMonthlyPerformance,
+  getCustomerReportDetail
+} from '../controllers/reportController';
 import { loginUser } from '../controllers/authController';
 
 const router = Router();
@@ -64,6 +78,13 @@ router.post('/customers', createCustomer);
 router.put('/customers/:id', updateCustomer);
 router.delete('/customers/:id', deleteCustomer);
 
+// Vehicle Models
+router.get('/vehicle-models', getVehicleModels);
+router.get('/vehicle-models/:id', getVehicleModelById);
+router.post('/vehicle-models', createVehicleModel);
+router.put('/vehicle-models/:id', updateVehicleModel);
+router.delete('/vehicle-models/:id', deleteVehicleModel);
+
 // Bills
 router.get('/bills/next-no', getNextBillNo);
 router.get('/bills', getBills);
@@ -71,6 +92,7 @@ router.get('/bills/:id', getBillById);
 router.post('/bills', createBill);
 router.post('/bills/generate-pdf', generatePdf);
 router.put('/bills/:id', updateBill);
+router.put('/bills/:id/mark-paid', markPaymentPaid);
 router.delete('/bills/:id', deleteBill);
 
 // Expenses
@@ -80,5 +102,11 @@ router.get('/expenses/:id', getExpenseById);
 router.post('/expenses', createExpense);
 router.put('/expenses/:id', updateExpense);
 router.delete('/expenses/:id', deleteExpense);
+
+// Reports & Analytics
+router.get('/reports/analytics', getAnalyticsSummary);
+router.get('/reports/product-weekly', getProductWeeklyPerformance);
+router.get('/reports/product-monthly', getProductMonthlyPerformance);
+router.get('/reports/customer-detail/:vehicleNumber', getCustomerReportDetail);
 
 export default router;

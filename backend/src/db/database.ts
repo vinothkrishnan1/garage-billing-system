@@ -212,6 +212,16 @@ export async function initDatabase() {
     );
   `);
 
+  // Vehicle Models Table
+  await dbRun(`
+    CREATE TABLE IF NOT EXISTS vehicle_models (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT UNIQUE NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
   // Create Indexes for High Performance Querying
   await dbRun('CREATE INDEX IF NOT EXISTS idx_bills_date ON bills(bill_date);');
   await dbRun('CREATE INDEX IF NOT EXISTS idx_bills_vehicle ON bills(vehicle_number);');
@@ -219,8 +229,34 @@ export async function initDatabase() {
   await dbRun('CREATE INDEX IF NOT EXISTS idx_customers_vehicle ON customers(vehicle_number);');
   await dbRun('CREATE INDEX IF NOT EXISTS idx_customers_mobile ON customers(mobile_number);');
   await dbRun('CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);');
+  await dbRun('CREATE INDEX IF NOT EXISTS idx_vehicle_models_name ON vehicle_models(name);');
   await dbRun('CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items(bill_id);');
   await dbRun('CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);');
+
+  // Seed initial vehicle models if empty
+  const modelCount = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM vehicle_models');
+  if (modelCount && modelCount.count === 0) {
+    const sampleModels = [
+      'HIMALAYAN',
+      'CLASSIC 350',
+      'METEOR 350',
+      'HUNTER 350',
+      'BULLET 350',
+      'CONTINENTAL GT 650',
+      'INTERCEPTOR 650',
+      'HERO SPLENDOR',
+      'HONDA ACTIVA',
+      'TVS APACHE',
+      'PULSAR 150'
+    ];
+
+    for (const modelName of sampleModels) {
+      await dbRun(
+        'INSERT OR IGNORE INTO vehicle_models (name) VALUES (?)',
+        [modelName]
+      );
+    }
+  }
 
   // Seed sample products & customers if empty
   const productCount = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM products');

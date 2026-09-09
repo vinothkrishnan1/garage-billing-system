@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { fetchDashboardStats, fetchBillById } from '../services/api';
 import { DashboardStats, Bill } from '../types';
-import { FileText, DollarSign, Users, PlusCircle, Eye, ArrowUpRight, Package } from 'lucide-react';
+import { FileText, DollarSign, Users, PlusCircle, Eye, ArrowUpRight, Package, Receipt, CheckCircle2, Clock } from 'lucide-react';
 import { formatBillNo } from '../utils/format';
 
 interface DashboardProps {
@@ -66,10 +66,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNewBill, onViewBill, onV
       </div>
 
       {/* KPI Stats Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
 
         {/* Today's Revenue */}
-        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow">
+        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Today's Revenue</p>
@@ -84,7 +84,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNewBill, onViewBill, onV
         </div>
 
         {/* Today's Bills */}
-        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow">
+        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Today's Bills</p>
@@ -98,8 +98,44 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNewBill, onViewBill, onV
           </div>
         </div>
 
+        {/* Total Bills with Payment Status Breakdown */}
+        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Total Bills</p>
+              <h3 className="text-2xl font-extrabold text-slate-900 mt-1">
+                {loading ? '...' : stats?.totalBillsCount || 0}
+              </h3>
+            </div>
+            <div className="w-12 h-12 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center font-bold">
+              <Receipt className="w-6 h-6" />
+            </div>
+          </div>
+
+          <div className="mt-3 pt-2.5 border-t border-slate-100 space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-emerald-700 font-bold flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                Payment Received:
+              </span>
+              <span className="font-extrabold text-emerald-950 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">
+                {loading ? '...' : stats?.paidBillsCount || 0}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-amber-700 font-bold flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 text-amber-600" />
+                Payment Not Received:
+              </span>
+              <span className="font-extrabold text-amber-950 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-100">
+                {loading ? '...' : stats?.dueBillsCount || 0}
+              </span>
+            </div>
+          </div>
+        </div>
+
         {/* Total Customers */}
-        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow">
+        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Total Customers</p>
@@ -114,7 +150,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNewBill, onViewBill, onV
         </div>
 
         {/* Product Master */}
-        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow">
+        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Product Master</p>

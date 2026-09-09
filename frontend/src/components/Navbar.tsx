@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, FileText, History, Package, Users, PlusCircle, Coins, LogOut } from 'lucide-react';
+import { LayoutDashboard, FileText, History, Package, Users, PlusCircle, Coins, LogOut, Car, BarChart2 } from 'lucide-react';
 
 interface NavbarProps {
   activeTab: string;
@@ -14,8 +14,10 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, onQuick
     { id: 'billing', label: 'New Bill', icon: FileText },
     { id: 'history', label: 'Bill History', icon: History },
     { id: 'expenses', label: 'Expenses', icon: Coins },
+    { id: 'reports', label: 'Reports', icon: BarChart2 },
     { id: 'customers', label: 'Customers', icon: Users },
     { id: 'products', label: 'Products', icon: Package },
+    { id: 'vehicle-models', label: 'Vehicle Models', icon: Car },
   ];
 
   return (

@@ -7,6 +7,13 @@ export interface Product {
   updated_at?: string;
 }
 
+export interface VehicleModel {
+  id: number;
+  name: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface Customer {
   id: number;
   vehicle_number: string;
@@ -60,5 +67,106 @@ export interface DashboardStats {
   todayExpenses: number;
   totalCustomers: number;
   totalProducts: number;
+  totalBillsCount: number;
+  paidBillsCount: number;
+  dueBillsCount: number;
   recentBills: Bill[];
 }
+
+export interface ReportSummary {
+  totalSales: number;
+  totalReceived: number;
+  totalPending: number;
+  totalProfit: number | null;
+  hasProfitData: boolean;
+  totalBills: number;
+  totalCustomers: number;
+  totalProductsSold: number;
+}
+
+export interface DailyTrendItem {
+  date: string;
+  billsCount: number;
+  totalAmount: number;
+  receivedAmount: number;
+  pendingAmount: number;
+  profit: number | null;
+}
+
+export interface ProductReportItem {
+  productName: string;
+  qtySold: number;
+  billedAmount: number;
+  receivedAmount: number;
+  pendingAmount: number;
+  profit: number | null;
+  sellingPrice: number;
+  costPrice: number;
+}
+
+export interface CustomerReportItem {
+  customerName: string;
+  vehicleNumber: string;
+  vehicleModel: string;
+  mobileNumber: string;
+  billsCount: number;
+  totalBilled: number;
+  totalReceived: number;
+  totalPending: number;
+  lastBillDate: string;
+  profit: number | null;
+}
+
+export interface PaymentBreakdown {
+  fullyPaidCount: number;
+  partiallyPaidCount: number;
+  unpaidCount: number;
+  fullyPaidAmount: number;
+  partiallyPaidAmount: number;
+  unpaidAmount: number;
+}
+
+export interface ReportAnalyticsData {
+  summary: ReportSummary;
+  dailyTrend: DailyTrendItem[];
+  productWise: ProductReportItem[];
+  customerWise: CustomerReportItem[];
+  paymentBreakdown: PaymentBreakdown;
+}
+
+export interface ProductWeeklyItem {
+  dayName: string; // Monday, Tuesday, etc.
+  date: string;
+  billsCount: number;
+  qtySold: number;
+  billedAmount: number;
+  receivedAmount: number;
+  pendingAmount: number;
+  profit: number | null;
+}
+
+export interface ProductMonthlyItem {
+  dayNumber: number;
+  date: string;
+  billsCount: number;
+  qtySold: number;
+  billedAmount: number;
+  receivedAmount: number;
+  pendingAmount: number;
+  profit: number | null;
+}
+
+export interface CustomerDetailReport {
+  customer: {
+    customer_name: string;
+    vehicle_number: string;
+    vehicle_model: string;
+    mobile_number: string;
+  };
+  totalBilled: number;
+  totalReceived: number;
+  totalPending: number;
+  totalBills: number;
+  bills: Bill[];
+}
+

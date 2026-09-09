@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { fetchNextBillNo, fetchCustomers, fetchProducts, createBill, updateBill, fetchBillById } from '../services/api';
-import { Bill, BillItem, Customer, Product } from '../types';
+import { fetchNextBillNo, fetchCustomers, fetchProducts, fetchVehicleModels, createBill, updateBill, fetchBillById } from '../services/api';
+import { Bill, BillItem, Customer, Product, VehicleModel } from '../types';
 import { AutocompleteSelect } from '../components/AutocompleteSelect';
 import { InvoicePrintModal } from '../components/InvoicePrintModal';
-import { Save, Printer, Plus, Trash2, RotateCcw, AlertCircle } from 'lucide-react';
+import { Save, Share2, Plus, Trash2, RotateCcw, AlertCircle } from 'lucide-react';
 import { formatBillNo } from '../utils/format';
 
 interface BillingProps {
@@ -28,6 +28,7 @@ export const Billing: React.FC<BillingProps> = ({ editBillId, onFinishSave }) =>
   // Master lists for autocomplete
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [vehicleModels, setVehicleModels] = useState<VehicleModel[]>([]);
 
   // Product Grid (Initially 30 rows)
   const createEmptyRows = (count: number, startSNo: number = 1): BillItem[] => {
@@ -45,7 +46,7 @@ export const Billing: React.FC<BillingProps> = ({ editBillId, onFinishSave }) =>
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [successMsg, setSuccessMsg] = useState<string>('');
-  const [savedBillForPrint, setSavedBillForPrint] = useState<Bill | null>(null);
+  const [savedBillForShare, setSavedBillForShare] = useState<Bill | null>(null);
 
   useEffect(() => {
     loadMasters();
@@ -58,9 +59,10 @@ export const Billing: React.FC<BillingProps> = ({ editBillId, onFinishSave }) =>
 
   const loadMasters = async () => {
     try {
-      const [custs, prods] = await Promise.all([fetchCustomers(), fetchProducts()]);
+      const [custs, prods, models] = await Promise.all([fetchCustomers(), fetchProducts(), fetchVehicleModels()]);
       setCustomers(custs);
       setProducts(prods);
+      setVehicleModels(models);
     } catch (err) {
       console.error('Error loading master data:', err);
     }
@@ -252,7 +254,7 @@ export const Billing: React.FC<BillingProps> = ({ editBillId, onFinishSave }) =>
   };
 
   // Save Bill Handler
-  const handleSaveBill = async (shouldPrintAfterSave: boolean = false) => {
+  const handleSaveBill = async (shouldShareAfterSave: boolean = false) => {
     if (!validateForm()) return;
 
     try {
@@ -294,8 +296,8 @@ export const Billing: React.FC<BillingProps> = ({ editBillId, onFinishSave }) =>
 
       await loadMasters();
 
-      if (shouldPrintAfterSave) {
-        setSavedBillForPrint(saved);
+      if (shouldShareAfterSave) {
+        setSavedBillForShare(saved);
       } else {
         setTimeout(() => {
           if (onFinishSave) onFinishSave();
@@ -415,15 +417,17 @@ export const Billing: React.FC<BillingProps> = ({ editBillId, onFinishSave }) =>
               />
             </div>
 
-            {/* Vehicle Model */}
+            {/* Vehicle Model (Autocomplete with Master Sync) */}
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Vehicle Model</label>
-              <input
-                type="text"
+              <AutocompleteSelect
                 value={vehicleModel}
-                onChange={(e) => setVehicleModel(e.target.value)}
+                onChange={(val) => setVehicleModel(val)}
                 placeholder="e.g. HIMALAYAN"
-                className="w-full px-3 py-2 sm:py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-none uppercase"
+                options={vehicleModels.map((m) => ({
+                  label: m.name,
+                  value: m.name
+                }))}
               />
             </div>
 
@@ -727,19 +731,19 @@ export const Billing: React.FC<BillingProps> = ({ editBillId, onFinishSave }) =>
             disabled={loading}
             className="w-full sm:w-auto flex items-center justify-center space-x-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 py-3 sm:py-2.5 rounded-xl text-sm transition-all shadow-md hover:shadow-lg disabled:opacity-50"
           >
-            <Printer className="w-4 h-4" />
-            <span>Save & Print</span>
+            <Share2 className="w-4 h-4" />
+            <span>Save & Share</span>
           </button>
         </div>
 
       </div>
 
-      {/* Invoice PDF Print Modal */}
-      {savedBillForPrint && (
+      {/* Invoice PDF Share Modal */}
+      {savedBillForShare && (
         <InvoicePrintModal
-          bill={savedBillForPrint}
+          bill={savedBillForShare}
           onClose={() => {
-            setSavedBillForPrint(null);
+            setSavedBillForShare(null);
             if (onFinishSave) onFinishSave();
           }}
         />

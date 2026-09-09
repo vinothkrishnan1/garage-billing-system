@@ -91,13 +91,21 @@ export const createBill = async (req: Request, res: Response) => {
     }
 
     const cleanVehicle = vehicle_number.trim().toUpperCase();
-    const cleanModel = (vehicle_model || '').trim();
+    const cleanModel = (vehicle_model || '').trim().replace(/\s+/g, ' ').toUpperCase();
     const cleanName = (customer_name || '').trim();
     const cleanMobile = (mobile_number || '').trim();
     const kmNum = Number(km_driven) || 0;
     const totalNum = Number(total_amount) || 0;
     const advanceNum = Number(advance_amount) || 0;
     const balanceNum = totalNum - advanceNum;
+
+    // 0. Auto-create Vehicle Model in Master if non-empty and not already present
+    if (cleanModel !== '') {
+      const existingModel = await dbGet('SELECT id FROM vehicle_models WHERE name = ?', [cleanModel]);
+      if (!existingModel) {
+        await dbRun('INSERT OR IGNORE INTO vehicle_models (name) VALUES (?)', [cleanModel]);
+      }
+    }
 
     // 1. Auto-update or auto-create Customer Master
     let customerId: number | null = null;
@@ -203,13 +211,20 @@ export const updateBill = async (req: Request, res: Response) => {
     }
 
     const cleanVehicle = vehicle_number ? vehicle_number.trim().toUpperCase() : existingBill.vehicle_number;
-    const cleanModel = vehicle_model !== undefined ? vehicle_model.trim() : existingBill.vehicle_model;
+    const cleanModel = vehicle_model !== undefined ? vehicle_model.trim().replace(/\s+/g, ' ').toUpperCase() : existingBill.vehicle_model;
     const cleanName = customer_name !== undefined ? customer_name.trim() : existingBill.customer_name;
     const cleanMobile = mobile_number !== undefined ? mobile_number.trim() : existingBill.mobile_number;
     const kmNum = km_driven !== undefined ? Number(km_driven) : existingBill.km_driven;
     const totalNum = total_amount !== undefined ? Number(total_amount) : existingBill.total_amount;
     const advanceNum = advance_amount !== undefined ? Number(advance_amount) : existingBill.advance_amount;
     const balanceNum = totalNum - advanceNum;
+
+    if (cleanModel) {
+      const existingModel = await dbGet('SELECT id FROM vehicle_models WHERE name = ?', [cleanModel]);
+      if (!existingModel) {
+        await dbRun('INSERT OR IGNORE INTO vehicle_models (name) VALUES (?)', [cleanModel]);
+      }
+    }
 
     await dbRun(
       `UPDATE bills SET vehicle_number = ?, vehicle_model = ?, customer_name = ?, mobile_number = ?, km_driven = ?, bill_date = ?, total_amount = ?, advance_amount = ?, balance_amount = ?, complaint = ? WHERE id = ?`,
@@ -283,6 +298,29 @@ export const deleteBill = async (req: Request, res: Response) => {
   }
 };
 
+export const markPaymentPaid = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const existing = await dbGet('SELECT * FROM bills WHERE id = ?', [id]);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Bill not found' });
+    }
+
+    const totalAmt = Number(existing.total_amount) || 0;
+    await dbRun(
+      'UPDATE bills SET advance_amount = ?, balance_amount = 0 WHERE id = ?',
+      [totalAmt, id]
+    );
+
+    const updated = await dbGet('SELECT * FROM bills WHERE id = ?', [id]);
+    const items = await dbAll('SELECT * FROM bill_items WHERE bill_id = ? ORDER BY s_no ASC', [id]);
+
+    res.json({ success: true, message: 'Payment marked as received successfully', data: { ...updated, items } });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 export const getDashboardStats = async (req: Request, res: Response) => {
   try {
     const today = new Date().toISOString().split('T')[0];
@@ -293,6 +331,10 @@ export const getDashboardStats = async (req: Request, res: Response) => {
 
     const custCountRow = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM customers');
     const prodCountRow = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM products');
+    const totalBillsRow = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM bills');
+    const paidBillsRow = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM bills WHERE balance_amount <= 0');
+    const dueBillsRow = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM bills WHERE balance_amount > 0');
+
     const recentBillsRows = await dbAll('SELECT * FROM bills WHERE bill_date = ? ORDER BY bill_no DESC', [today]);
     const recentBills = await Promise.all(
       recentBillsRows.map(async (b) => {
@@ -311,6 +353,9 @@ export const getDashboardStats = async (req: Request, res: Response) => {
         todayExpenses: todayExpenses,
         totalCustomers: custCountRow ? custCountRow.count : 0,
         totalProducts: prodCountRow ? prodCountRow.count : 0,
+        totalBillsCount: totalBillsRow ? totalBillsRow.count : 0,
+        paidBillsCount: paidBillsRow ? paidBillsRow.count : 0,
+        dueBillsCount: dueBillsRow ? dueBillsRow.count : 0,
         recentBills
       }
     });

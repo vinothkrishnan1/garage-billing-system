@@ -10,7 +10,9 @@ const Billing = lazy(() => import('./pages/Billing').then(m => ({ default: m.Bil
 const BillHistory = lazy(() => import('./pages/BillHistory').then(m => ({ default: m.BillHistory })));
 const ProductMaster = lazy(() => import('./pages/ProductMaster').then(m => ({ default: m.ProductMaster })));
 const CustomerMaster = lazy(() => import('./pages/CustomerMaster').then(m => ({ default: m.CustomerMaster })));
+const VehicleModelMaster = lazy(() => import('./pages/VehicleModelMaster').then(m => ({ default: m.VehicleModelMaster })));
 const Expenses = lazy(() => import('./pages/Expenses').then(m => ({ default: m.Expenses })));
+const Reports = lazy(() => import('./pages/Reports').then(m => ({ default: m.Reports })));
 
 const PageLoader: React.FC = () => (
   <div className="flex items-center justify-center min-h-[300px]">
@@ -98,9 +100,13 @@ export const App: React.FC = () => {
 
           {activeTab === 'expenses' && <Expenses />}
 
+          {activeTab === 'reports' && <Reports />}
+
           {activeTab === 'customers' && <CustomerMaster />}
 
           {activeTab === 'products' && <ProductMaster />}
+
+          {activeTab === 'vehicle-models' && <VehicleModelMaster />}
         </Suspense>
       </main>
 

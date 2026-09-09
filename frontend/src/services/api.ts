@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { Product, Customer, Bill, DashboardStats, Expense } from '../types';
+import { Product, Customer, VehicleModel, Bill, DashboardStats, Expense, ReportAnalyticsData, ProductWeeklyItem, ProductMonthlyItem, CustomerDetailReport } from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
@@ -94,6 +94,26 @@ export const deleteCustomer = async (id: number): Promise<void> => {
   await api.delete(`/customers/${id}`);
 };
 
+// Vehicle Models
+export const fetchVehicleModels = async (search = ''): Promise<VehicleModel[]> => {
+  const res = await api.get('/vehicle-models', { params: { search } });
+  return res.data.data;
+};
+
+export const createVehicleModel = async (data: Partial<VehicleModel>): Promise<VehicleModel> => {
+  const res = await api.post('/vehicle-models', data);
+  return res.data.data;
+};
+
+export const updateVehicleModel = async (id: number, data: Partial<VehicleModel>): Promise<VehicleModel> => {
+  const res = await api.put(`/vehicle-models/${id}`, data);
+  return res.data.data;
+};
+
+export const deleteVehicleModel = async (id: number): Promise<void> => {
+  await api.delete(`/vehicle-models/${id}`);
+};
+
 // Bills
 export const fetchNextBillNo = async (): Promise<number> => {
   const res = await api.get('/bills/next-no');
@@ -122,6 +142,11 @@ export const updateBill = async (id: number, billData: Partial<Bill>): Promise<B
 
 export const deleteBill = async (id: number): Promise<void> => {
   await api.delete(`/bills/${id}`);
+};
+
+export const markPaymentPaidApi = async (id: number): Promise<Bill> => {
+  const res = await api.put(`/bills/${id}/mark-paid`);
+  return res.data.data;
 };
 
 // Expenses
@@ -160,6 +185,34 @@ export const generateInvoicePdf = async (html: string): Promise<Blob> => {
     responseType: 'blob',
   });
   return res.data;
+};
+
+// Reports
+export const fetchReportAnalytics = async (filters: {
+  startDate?: string;
+  endDate?: string;
+  product?: string;
+  customer?: string;
+  vehicleModel?: string;
+  paymentStatus?: string;
+}): Promise<ReportAnalyticsData> => {
+  const res = await api.get('/reports/analytics', { params: filters });
+  return res.data.data;
+};
+
+export const fetchProductWeeklyPerformance = async (productName: string, date?: string): Promise<ProductWeeklyItem[]> => {
+  const res = await api.get('/reports/product-weekly', { params: { productName, date } });
+  return res.data.data;
+};
+
+export const fetchProductMonthlyPerformance = async (productName: string, year: number, month: number): Promise<ProductMonthlyItem[]> => {
+  const res = await api.get('/reports/product-monthly', { params: { productName, year, month } });
+  return res.data.data;
+};
+
+export const fetchCustomerReportDetail = async (vehicleNumber: string): Promise<CustomerDetailReport> => {
+  const res = await api.get(`/reports/customer-detail/${encodeURIComponent(vehicleNumber)}`);
+  return res.data.data;
 };
 
 // Authentication

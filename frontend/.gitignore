@@ -8,7 +8,42 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
-dist
+dist1. Implement a secure Login Page for the application.
+
+Requirements:
+- Create a login screen that requires valid username and password authentication before allowing access to the software.
+- No user should be able to access any application pages without successful login verification.
+- Configure the login credentials as below:
+
+Username: <enter username>
+Password: <enter password>
+
+- If incorrect credentials are entered, display a proper validation message:
+  "Invalid username or password."
+
+- Use the attached logo on the Login Page.
+- Place the logo at the center of the login box.
+- Maintain a clean, professional UI design suitable for a garage billing management system.
+- Ensure the login page is responsive across desktop, tablet, and mobile devices.
+
+
+2. Update the Create Bill Screen layout.
+
+Requirements:
+- Move the "Save Bill" and "Save & Print" buttons to the bottom of the page.
+- The buttons should appear below the "For Vicky's Garage" section.
+- Keep the button alignment and spacing consistent with the existing design.
+- Ensure the buttons remain easily accessible and visually clear.
+
+
+3. Make the Create Bill Screen fully mobile responsive.
+
+Requirements:
+- Optimize the Create Bill page layout for mobile devices.
+- Ensure all fields, tables, buttons, and sections adjust properly on smaller screens.
+- Avoid horizontal scrolling.
+- Make input fields and action buttons touch-friendly for mobile users.
+- Maintain the same functionality and user experience across desktop, tablet, and mobile devices.
 dist-ssr
 *.local
 
