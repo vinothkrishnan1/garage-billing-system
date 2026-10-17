@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { fetchProducts, createProduct, updateProduct, deleteProduct } from '../services/api';
-import { Product } from '../types';
-import { Plus, Search, Edit, Trash2, Package, X, AlertCircle } from 'lucide-react';
+import { fetchProducts, createProduct, updateProduct, deleteProduct, fetchProductModelPrices, updateModelProductPrice } from '../services/api';
+import { Product, ModelProductPrice } from '../types';
+import { Plus, Search, Edit, Trash2, Package, X, AlertCircle, Tag, Check } from 'lucide-react';
 
 export const ProductMaster: React.FC = () => {
   const [products, setProducts] = useState<Product[]>([]);
@@ -16,6 +16,13 @@ export const ProductMaster: React.FC = () => {
   const [sellingPrice, setSellingPrice] = useState<number | ''>(0);
   const [errorMsg, setErrorMsg] = useState('');
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
+
+  // Model Prices Breakdown Modal State
+  const [modelPricesProduct, setModelPricesProduct] = useState<Product | null>(null);
+  const [modelPricesList, setModelPricesList] = useState<ModelProductPrice[]>([]);
+  const [loadingModelPrices, setLoadingModelPrices] = useState(false);
+  const [modelPriceEditMap, setModelPriceEditMap] = useState<{ [key: number]: number }>({});
+  const [savedModelPriceId, setSavedModelPriceId] = useState<number | null>(null);
 
   useEffect(() => {
     loadProducts();
@@ -54,6 +61,42 @@ export const ProductMaster: React.FC = () => {
     setSellingPrice(prod.selling_price);
     setErrorMsg('');
     setIsModalOpen(true);
+  };
+
+  const handleOpenModelPrices = async (prod: Product) => {
+    try {
+      setModelPricesProduct(prod);
+      setLoadingModelPrices(true);
+      const list = await fetchProductModelPrices(prod.id);
+      setModelPricesList(list);
+      const initialMap: { [key: number]: number } = {};
+      list.forEach((item) => {
+        initialMap[item.vehicle_model_id] = item.price;
+      });
+      setModelPriceEditMap(initialMap);
+    } catch (err) {
+      console.error('Error fetching model prices:', err);
+    } finally {
+      setLoadingModelPrices(false);
+    }
+  };
+
+  const handleSaveSingleModelPrice = async (vehicleModelId: number) => {
+    if (!modelPricesProduct) return;
+    const priceVal = modelPriceEditMap[vehicleModelId];
+    if (priceVal === undefined || isNaN(priceVal) || priceVal < 0) return;
+
+    try {
+      await updateModelProductPrice(modelPricesProduct.id, vehicleModelId, priceVal);
+      setSavedModelPriceId(vehicleModelId);
+      setTimeout(() => setSavedModelPriceId(null), 1500);
+
+      // Refresh list
+      const refreshed = await fetchProductModelPrices(modelPricesProduct.id);
+      setModelPricesList(refreshed);
+    } catch (err) {
+      alert('Failed to update model price');
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -174,6 +217,14 @@ export const ProductMaster: React.FC = () => {
                     <td className="px-6 py-4 text-center">
                       <div className="flex items-center justify-center space-x-2">
                         <button
+                          onClick={() => handleOpenModelPrices(prod)}
+                          className="flex items-center space-x-1 px-2 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200 transition-colors"
+                          title="Manage Vehicle Model Prices"
+                        >
+                          <Tag className="w-3.5 h-3.5" />
+                          <span>Model Prices</span>
+                        </button>
+                        <button
                           onClick={() => handleOpenEditModal(prod)}
                           className="p-1.5 text-amber-600 hover:text-amber-900 hover:bg-amber-50 rounded-lg transition-colors"
                           title="Edit"
@@ -197,52 +248,56 @@ export const ProductMaster: React.FC = () => {
         </div>
       </div>
 
-      {/* Add / Edit Product Modal */}
+      {/* Edit/Add Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
-              <h3 className="text-lg font-bold text-slate-900">
-                {editingProduct ? 'Edit Product Master' : 'Add New Product'}
+          <div className="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full border border-slate-200">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-200">
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Package className="w-5 h-5 text-indigo-600" />
+                <span>{editingProduct ? 'Edit Product' : 'Add New Product'}</span>
               </h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-700">
+              <button
+                onClick={() => setIsModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {errorMsg && (
-              <div className="mb-4 bg-rose-50 text-rose-700 text-xs p-3 rounded-lg border border-rose-200 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+              <div className="mt-4 bg-rose-50 border border-rose-200 text-rose-700 px-3 py-2 rounded-lg text-xs font-semibold flex items-center space-x-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{errorMsg}</span>
               </div>
             )}
 
-            <form onSubmit={handleSave} className="space-y-4">
+            <form onSubmit={handleSave} className="mt-4 space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Product Name *</label>
                 <input
                   type="text"
+                  required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. CHAIN LUBE"
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium uppercase focus:ring-2 focus:ring-indigo-500"
+                  placeholder="e.g. BRAKE PADS"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium focus:ring-2 focus:ring-indigo-500 uppercase"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Stock Quantity</label>
+                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Default Stock Qty</label>
                 <input
                   type="number"
                   min="0"
                   value={stockQty}
                   onChange={(e) => setStockQty(e.target.value === '' ? '' : Number(e.target.value))}
-                  placeholder="100"
                   className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Selling Price (₹) *</label>
+                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Default Global Selling Price (₹) *</label>
                 <input
                   type="number"
                   min="0"
@@ -270,6 +325,94 @@ export const ProductMaster: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Model-Specific Prices Breakdown Modal */}
+      {modelPricesProduct && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl p-6 max-w-2xl w-full border border-slate-200 max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-200">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                  <Tag className="w-5 h-5 text-indigo-600" />
+                  <span>Vehicle Model Prices for {modelPricesProduct.name}</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Default Global Price: <span className="font-bold text-slate-800">₹ {modelPricesProduct.selling_price}</span>. Customize prices per vehicle model below.
+                </p>
+              </div>
+              <button
+                onClick={() => setModelPricesProduct(null)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1 py-4 space-y-3">
+              {loadingModelPrices ? (
+                <div className="text-center py-8 text-slate-400 text-sm">Loading vehicle model prices...</div>
+              ) : modelPricesList.length === 0 ? (
+                <div className="text-center py-8 text-slate-400 text-sm">No vehicle models registered yet.</div>
+              ) : (
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                  {modelPricesList.map((item) => {
+                    const isSaved = savedModelPriceId === item.vehicle_model_id;
+                    return (
+                      <div key={item.vehicle_model_id} className="p-3 bg-white hover:bg-slate-50/80 flex items-center justify-between gap-4 transition-colors">
+                        <div>
+                          <span className="font-bold text-slate-900 text-sm block">{item.vehicle_model_name}</span>
+                          <span className="text-[11px] text-slate-400">
+                            {item.is_custom_price ? '★ Custom Model Price' : 'Default Global Fallback'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center space-x-2">
+                          <div className="relative w-32">
+                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={modelPriceEditMap[item.vehicle_model_id] !== undefined ? modelPriceEditMap[item.vehicle_model_id] : item.price}
+                              onChange={(e) =>
+                                setModelPriceEditMap({
+                                  ...modelPriceEditMap,
+                                  [item.vehicle_model_id]: e.target.value === '' ? 0 : Number(e.target.value)
+                                })
+                              }
+                              className="w-full pl-7 pr-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-900 focus:ring-2 focus:ring-indigo-500"
+                            />
+                          </div>
+                          <button
+                            onClick={() => handleSaveSingleModelPrice(item.vehicle_model_id)}
+                            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center space-x-1 ${
+                              isSaved
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'
+                            }`}
+                          >
+                            {isSaved ? <Check className="w-3.5 h-3.5" /> : null}
+                            <span>{isSaved ? 'Saved' : 'Save'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="pt-4 border-t border-slate-200 flex justify-end">
+              <button
+                onClick={() => setModelPricesProduct(null)}
+                className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-sm"
+              >
+                Done
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -100,6 +100,69 @@ export const updateVehicleModel = async (req: Request, res: Response) => {
   }
 };
 
+export const getVehicleModelProducts = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const model = await dbGet('SELECT * FROM vehicle_models WHERE id = ?', [id]);
+    if (!model) {
+      return res.status(404).json({ success: false, message: 'Vehicle model not found' });
+    }
+
+    const products = await dbAll(`
+      SELECT 
+        p.id as product_id,
+        p.name as product_name,
+        p.stock_qty,
+        COALESCE(mpp.price, p.selling_price) as price,
+        p.selling_price as global_default_price,
+        (mpp.price IS NOT NULL) as is_custom_price,
+        mpp.updated_at as price_updated_at
+      FROM products p
+      LEFT JOIN model_product_prices mpp ON p.id = mpp.product_id AND mpp.vehicle_model_id = ?
+      ORDER BY p.name ASC
+    `, [id]);
+
+    res.json({ success: true, data: { model, products } });
+  } catch (error: any) {
+    console.error('Vehicle Model Controller Error:', error);
+    res.status(500).json({ success: false, message: 'An error occurred while processing your request.' });
+  }
+};
+
+export const bulkUpdateVehicleModelProducts = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { prices } = req.body; // Array of { product_id, price }
+
+    const model = await dbGet('SELECT id FROM vehicle_models WHERE id = ?', [id]);
+    if (!model) {
+      return res.status(404).json({ success: false, message: 'Vehicle model not found' });
+    }
+
+    if (!Array.isArray(prices)) {
+      return res.status(400).json({ success: false, message: 'Prices list must be an array' });
+    }
+
+    for (const item of prices) {
+      const prodId = Number(item.product_id);
+      const priceVal = Number(item.price);
+      if (prodId && !isNaN(priceVal) && priceVal >= 0) {
+        await dbRun(`
+          INSERT INTO model_product_prices (vehicle_model_id, product_id, price, updated_at)
+          VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT(vehicle_model_id, product_id)
+          DO UPDATE SET price = excluded.price, updated_at = CURRENT_TIMESTAMP
+        `, [id, prodId, priceVal]);
+      }
+    }
+
+    res.json({ success: true, message: 'Model product prices updated successfully' });
+  } catch (error: any) {
+    console.error('Vehicle Model Controller Error:', error);
+    res.status(500).json({ success: false, message: 'An error occurred while processing your request.' });
+  }
+};
+
 export const deleteVehicleModel = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;

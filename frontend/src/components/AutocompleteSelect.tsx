@@ -37,11 +37,19 @@ export const AutocompleteSelect: React.FC<AutocompleteSelectProps> = ({
     setInputValue(value);
   }, [value]);
 
-  // Filter options based on input value
-  const filteredOptions = options.filter((opt) =>
-    opt.label.toLowerCase().includes((inputValue || '').toLowerCase()) ||
-    (opt.sublabel && opt.sublabel.toLowerCase().includes((inputValue || '').toLowerCase()))
-  );
+  // Determine if input matches an exact option label or value
+  const cleanInput = (inputValue || '').trim().toLowerCase();
+  const cleanVal = (value || '').trim().toLowerCase();
+  const isExactOptionMatch = options.some((opt) => opt.label.trim().toLowerCase() === cleanInput);
+  const isValueMatch = cleanInput === cleanVal;
+
+  // Filter options: if inputValue matches a full selected label, show ALL options so user can easily pick a different model directly
+  const filteredOptions = (isExactOptionMatch || isValueMatch)
+    ? options
+    : options.filter((opt) =>
+        opt.label.toLowerCase().includes(cleanInput) ||
+        (opt.sublabel && opt.sublabel.toLowerCase().includes(cleanInput))
+      );
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -90,13 +98,16 @@ export const AutocompleteSelect: React.FC<AutocompleteSelectProps> = ({
 
   return (
     <div ref={containerRef} className={`relative w-full ${className}`}>
-      <div className="relative">
+      <div className="relative cursor-pointer" onClick={() => !disabled && setIsOpen((prev) => !prev)}>
         <input
           ref={inputRef}
           type="text"
           value={inputValue}
           onChange={handleInputChange}
-          onFocus={() => setIsOpen(true)}
+          onFocus={(e) => {
+            setIsOpen(true);
+            e.target.select();
+          }}
           onKeyDown={handleKeyDown}
           disabled={disabled}
           placeholder={placeholder}

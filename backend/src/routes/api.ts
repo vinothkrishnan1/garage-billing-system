@@ -5,7 +5,9 @@ import {
   getProductById,
   createProduct,
   updateProduct,
-  deleteProduct
+  deleteProduct,
+  getProductModelPrices,
+  updateModelProductPrice
 } from '../controllers/productController';
 import {
   getCustomers,
@@ -19,7 +21,9 @@ import {
   getVehicleModelById,
   createVehicleModel,
   updateVehicleModel,
-  deleteVehicleModel
+  deleteVehicleModel,
+  getVehicleModelProducts,
+  bulkUpdateVehicleModelProducts
 } from '../controllers/vehicleModelController';
 import {
   getNextBillNo,
@@ -66,6 +70,8 @@ router.get('/dashboard/stats', getDashboardStats);
 
 // Products
 router.get('/products', getProducts);
+router.get('/products/:id/model-prices', getProductModelPrices);
+router.post('/products/model-price', updateModelProductPrice);
 router.get('/products/:id', getProductById);
 router.post('/products', createProduct);
 router.put('/products/:id', updateProduct);
@@ -80,6 +86,8 @@ router.delete('/customers/:id', deleteCustomer);
 
 // Vehicle Models
 router.get('/vehicle-models', getVehicleModels);
+router.get('/vehicle-models/:id/products', getVehicleModelProducts);
+router.post('/vehicle-models/:id/products', bulkUpdateVehicleModelProducts);
 router.get('/vehicle-models/:id', getVehicleModelById);
 router.post('/vehicle-models', createVehicleModel);
 router.put('/vehicle-models/:id', updateVehicleModel);
@@ -88,9 +96,9 @@ router.delete('/vehicle-models/:id', deleteVehicleModel);
 // Bills
 router.get('/bills/next-no', getNextBillNo);
 router.get('/bills', getBills);
-router.get('/bills/:id', getBillById);
 router.post('/bills', createBill);
 router.post('/bills/generate-pdf', generatePdf);
+router.get('/bills/:id', getBillById);
 router.put('/bills/:id', updateBill);
 router.put('/bills/:id/mark-paid', markPaymentPaid);
 router.delete('/bills/:id', deleteBill);

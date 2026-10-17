@@ -48,14 +48,52 @@ export const Billing: React.FC<BillingProps> = ({ editBillId, onFinishSave }) =>
   const [successMsg, setSuccessMsg] = useState<string>('');
   const [savedBillForShare, setSavedBillForShare] = useState<Bill | null>(null);
 
+  const isInitialEditLoadRef = React.useRef<boolean>(false);
+
   useEffect(() => {
     loadMasters();
     if (editBillId) {
+      isInitialEditLoadRef.current = true;
       loadBillToEdit(editBillId);
     } else {
       loadNextBillNo();
     }
   }, [editBillId]);
+
+  useEffect(() => {
+    const modelToFetch = vehicleModel ? vehicleModel.trim() : '';
+    fetchProducts('', modelToFetch)
+      .then((newProducts) => {
+        setProducts(newProducts);
+
+        // Skip overwriting historical items on initial load of edit bill
+        if (isInitialEditLoadRef.current) {
+          isInitialEditLoadRef.current = false;
+          return;
+        }
+
+        // Recalculate item prices in the billing grid according to newly selected vehicle model
+        setItems((prevItems) =>
+          prevItems.map((item) => {
+            if (!item.product_name || item.product_name.trim() === '') {
+              return item;
+            }
+            const matchingProd = newProducts.find(
+              (p) => p.name.trim().toUpperCase() === item.product_name.trim().toUpperCase()
+            );
+            if (matchingProd) {
+              const qtyNum = Number(item.qty) || 1;
+              return {
+                ...item,
+                amount: matchingProd.selling_price * qtyNum
+              };
+            }
+            return item;
+          })
+        );
+      })
+      .catch((err) => console.error('Error fetching model products:', err));
+  }, [vehicleModel]);
 
   const loadMasters = async () => {
     try {
@@ -429,6 +467,11 @@ export const Billing: React.FC<BillingProps> = ({ editBillId, onFinishSave }) =>
                   value: m.name
                 }))}
               />
+              {vehicleModel.trim() !== '' && (
+                <div className="mt-1 flex items-center text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200/80 w-fit">
+                  <span>✓ Model prices active for {vehicleModel.trim().toUpperCase()}</span>
+                </div>
+              )}
             </div>
 
             {/* Customer Name */}

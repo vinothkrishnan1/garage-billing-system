@@ -3,7 +3,21 @@ export interface Product {
   name: string;
   stock_qty: number;
   selling_price: number;
+  global_price?: number;
+  model_specific_price?: number | null;
   created_at?: string;
+  updated_at?: string;
+}
+
+export interface ModelProductPrice {
+  id?: number;
+  vehicle_model_id: number;
+  vehicle_model_name?: string;
+  product_id: number;
+  product_name?: string;
+  price: number;
+  global_default_price?: number;
+  is_custom_price?: boolean;
   updated_at?: string;
 }
 

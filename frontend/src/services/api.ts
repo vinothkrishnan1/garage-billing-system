@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { Product, Customer, VehicleModel, Bill, DashboardStats, Expense, ReportAnalyticsData, ProductWeeklyItem, ProductMonthlyItem, CustomerDetailReport } from '../types';
+import { Product, Customer, VehicleModel, Bill, DashboardStats, Expense, ReportAnalyticsData, ProductWeeklyItem, ProductMonthlyItem, CustomerDetailReport, ModelProductPrice } from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
@@ -44,9 +44,21 @@ export const fetchDashboardStats = async (): Promise<DashboardStats> => {
 };
 
 // Products
-export const fetchProducts = async (search = ''): Promise<Product[]> => {
-  const res = await api.get('/products', { params: { search } });
+export const fetchProducts = async (search = '', vehicleModel = ''): Promise<Product[]> => {
+  const params: any = {};
+  if (search) params.search = search;
+  if (vehicleModel) params.vehicle_model = vehicleModel;
+  const res = await api.get('/products', { params });
   return res.data.data;
+};
+
+export const fetchProductModelPrices = async (productId: number): Promise<ModelProductPrice[]> => {
+  const res = await api.get(`/products/${productId}/model-prices`);
+  return res.data.data;
+};
+
+export const updateModelProductPrice = async (productId: number, vehicleModelId: number, price: number): Promise<void> => {
+  await api.post('/products/model-price', { product_id: productId, vehicle_model_id: vehicleModelId, price });
 };
 
 export const createProduct = async (productData: Partial<Product>): Promise<Product> => {
@@ -97,6 +109,15 @@ export const deleteCustomer = async (id: number): Promise<void> => {
 export const fetchVehicleModels = async (search = ''): Promise<VehicleModel[]> => {
   const res = await api.get('/vehicle-models', { params: { search } });
   return res.data.data;
+};
+
+export const fetchVehicleModelProducts = async (modelId: number): Promise<{ model: VehicleModel; products: any[] }> => {
+  const res = await api.get(`/vehicle-models/${modelId}/products`);
+  return res.data.data;
+};
+
+export const bulkUpdateVehicleModelProducts = async (modelId: number, prices: { product_id: number; price: number }[]): Promise<void> => {
+  await api.post(`/vehicle-models/${modelId}/products`, { prices });
 };
 
 export const createVehicleModel = async (data: Partial<VehicleModel>): Promise<VehicleModel> => {

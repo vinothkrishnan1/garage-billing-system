@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { fetchVehicleModels, createVehicleModel, updateVehicleModel, deleteVehicleModel } from '../services/api';
+import { fetchVehicleModels, createVehicleModel, updateVehicleModel, deleteVehicleModel, fetchVehicleModelProducts, bulkUpdateVehicleModelProducts } from '../services/api';
 import { VehicleModel } from '../types';
-import { Plus, Search, Edit, Trash2, Car, X, AlertCircle } from 'lucide-react';
+import { Plus, Search, Edit, Trash2, Car, X, AlertCircle, Tag, Check, Save } from 'lucide-react';
 
 export const VehicleModelMaster: React.FC = () => {
   const [vehicleModels, setVehicleModels] = useState<VehicleModel[]>([]);
@@ -14,6 +14,13 @@ export const VehicleModelMaster: React.FC = () => {
   const [name, setName] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
+
+  // Model Product Pricing Modal State
+  const [pricingModalModel, setPricingModalModel] = useState<VehicleModel | null>(null);
+  const [modelProductsList, setModelProductsList] = useState<any[]>([]);
+  const [loadingPricing, setLoadingPricing] = useState(false);
+  const [priceMap, setPriceMap] = useState<{ [key: number]: number }>({});
+  const [pricingSuccessMsg, setPricingSuccessMsg] = useState('');
 
   useEffect(() => {
     loadVehicleModels();
@@ -49,6 +56,45 @@ export const VehicleModelMaster: React.FC = () => {
     setName(model.name);
     setErrorMsg('');
     setIsModalOpen(true);
+  };
+
+  const handleOpenPricingModal = async (model: VehicleModel) => {
+    try {
+      setPricingModalModel(model);
+      setLoadingPricing(true);
+      setPricingSuccessMsg('');
+      const data = await fetchVehicleModelProducts(model.id);
+      setModelProductsList(data.products || []);
+      const map: { [key: number]: number } = {};
+      (data.products || []).forEach((p: any) => {
+        map[p.product_id] = p.price;
+      });
+      setPriceMap(map);
+    } catch (err) {
+      console.error('Error fetching model products:', err);
+    } finally {
+      setLoadingPricing(false);
+    }
+  };
+
+  const handleSaveBulkPrices = async () => {
+    if (!pricingModalModel) return;
+    try {
+      const pricesPayload = Object.entries(priceMap).map(([prodId, val]) => ({
+        product_id: Number(prodId),
+        price: Number(val) || 0
+      }));
+
+      await bulkUpdateVehicleModelProducts(pricingModalModel.id, pricesPayload);
+      setPricingSuccessMsg('All prices saved successfully!');
+      setTimeout(() => setPricingSuccessMsg(''), 2500);
+
+      // Refresh products list
+      const data = await fetchVehicleModelProducts(pricingModalModel.id);
+      setModelProductsList(data.products || []);
+    } catch (err) {
+      alert('Failed to save product prices');
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -97,7 +143,7 @@ export const VehicleModelMaster: React.FC = () => {
             <span>Vehicle Model Master</span>
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Manage reusable vehicle models. Models typed during bill creation auto-save here.
+            Manage vehicle models & customize spare part prices per model.
           </p>
         </div>
 
@@ -153,8 +199,16 @@ export const VehicleModelMaster: React.FC = () => {
                   <tr key={model.id} className="hover:bg-slate-50 transition-colors">
                     <td className="px-6 py-4 font-bold text-slate-400 w-24">{idx + 1}</td>
                     <td className="px-6 py-4 font-bold text-slate-900 uppercase">{model.name}</td>
-                    <td className="px-6 py-4 text-center w-36">
+                    <td className="px-6 py-4 text-center">
                       <div className="flex items-center justify-center space-x-2">
+                        <button
+                          onClick={() => handleOpenPricingModal(model)}
+                          className="flex items-center space-x-1 px-2.5 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200 transition-colors"
+                          title="Manage Product Prices for this Model"
+                        >
+                          <Tag className="w-3.5 h-3.5" />
+                          <span>Product Prices</span>
+                        </button>
                         <button
                           onClick={() => handleOpenEditModal(model)}
                           className="p-1.5 text-amber-600 hover:text-amber-900 hover:bg-amber-50 rounded-lg transition-colors"
@@ -178,6 +232,114 @@ export const VehicleModelMaster: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Product Pricing Modal for Vehicle Model */}
+      {pricingModalModel && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl p-6 max-w-3xl w-full border border-slate-200 max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-200">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                  <Tag className="w-5 h-5 text-indigo-600" />
+                  <span>Product Prices for Model: {pricingModalModel.name}</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Set custom spare part and service prices for <span className="font-bold text-slate-800">{pricingModalModel.name}</span>.
+                </p>
+              </div>
+              <button
+                onClick={() => setPricingModalModel(null)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {pricingSuccessMsg && (
+              <div className="mt-3 bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-2 rounded-lg text-xs font-bold flex items-center space-x-2">
+                <Check className="w-4 h-4 text-emerald-600" />
+                <span>{pricingSuccessMsg}</span>
+              </div>
+            )}
+
+            <div className="overflow-y-auto flex-1 py-4 space-y-2">
+              {loadingPricing ? (
+                <div className="text-center py-8 text-slate-400 text-sm">Loading product prices...</div>
+              ) : modelProductsList.length === 0 ? (
+                <div className="text-center py-8 text-slate-400 text-sm">No products available in master catalog.</div>
+              ) : (
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <table className="w-full text-left text-sm text-slate-600">
+                    <thead className="bg-slate-100 text-slate-800 font-bold uppercase text-[11px]">
+                      <tr>
+                        <th className="px-4 py-2">Product Name</th>
+                        <th className="px-4 py-2 text-right">Global Default</th>
+                        <th className="px-4 py-2 text-right">Model Price (₹)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-medium">
+                      {modelProductsList.map((item) => (
+                        <tr key={item.product_id} className="hover:bg-slate-50">
+                          <td className="px-4 py-2.5 font-bold text-slate-900 uppercase">
+                            {item.product_name}
+                            {item.is_custom_price && (
+                              <span className="ml-2 inline-block px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-indigo-100 text-indigo-700">
+                                Custom
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5 text-right text-xs text-slate-400 font-semibold">
+                            ₹ {item.global_default_price}
+                          </td>
+                          <td className="px-4 py-2.5 text-right w-40">
+                            <div className="relative">
+                              <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                value={priceMap[item.product_id] !== undefined ? priceMap[item.product_id] : item.price}
+                                onChange={(e) =>
+                                  setPriceMap({
+                                    ...priceMap,
+                                    [item.product_id]: e.target.value === '' ? 0 : Number(e.target.value)
+                                  })
+                                }
+                                className="w-full pl-7 pr-2 py-1 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-900 focus:ring-2 focus:ring-indigo-500 text-right"
+                              />
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="pt-4 border-t border-slate-200 flex items-center justify-between">
+              <span className="text-xs text-slate-500 font-medium">
+                {modelProductsList.length} products listed
+              </span>
+              <div className="flex items-center space-x-2">
+                <button
+                  onClick={() => setPricingModalModel(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSaveBulkPrices}
+                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-sm flex items-center space-x-1.5"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>Save All Model Prices</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add / Edit Vehicle Model Modal */}
       {isModalOpen && (

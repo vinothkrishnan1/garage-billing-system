@@ -222,6 +222,21 @@ export async function initDatabase() {
     );
   `);
 
+  // Model-Product Prices Table (Vehicle Model + Product Pricing Relationship)
+  await dbRun(`
+    CREATE TABLE IF NOT EXISTS model_product_prices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      vehicle_model_id INTEGER NOT NULL,
+      product_id INTEGER NOT NULL,
+      price REAL NOT NULL DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (vehicle_model_id) REFERENCES vehicle_models(id) ON DELETE CASCADE,
+      FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+      UNIQUE(vehicle_model_id, product_id)
+    );
+  `);
+
   // Create Indexes for High Performance Querying
   await dbRun('CREATE INDEX IF NOT EXISTS idx_bills_date ON bills(bill_date);');
   await dbRun('CREATE INDEX IF NOT EXISTS idx_bills_vehicle ON bills(vehicle_number);');
@@ -232,6 +247,7 @@ export async function initDatabase() {
   await dbRun('CREATE INDEX IF NOT EXISTS idx_vehicle_models_name ON vehicle_models(name);');
   await dbRun('CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items(bill_id);');
   await dbRun('CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);');
+  await dbRun('CREATE INDEX IF NOT EXISTS idx_model_product_prices_lookup ON model_product_prices(vehicle_model_id, product_id);');
 
   // Seed initial vehicle models if empty
   const modelCount = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM vehicle_models');
@@ -382,5 +398,85 @@ export async function initDatabase() {
         [billId, item.s_no, item.product_name, item.qty, item.amount]
       );
     }
+  }
+
+  // Auto-migrate historical bill records into model_product_prices table
+  await migrateModelProductPrices();
+}
+
+export async function migrateModelProductPrices() {
+  try {
+    const existingCount = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM model_product_prices');
+    if (existingCount && existingCount.count > 0) {
+      return; // Migration already run
+    }
+
+    console.log('Migrating historical billing data into vehicle-model-specific product prices...');
+
+    const historicalItems = await dbAll<{
+      vehicle_model: string;
+      product_name: string;
+      qty: number;
+      amount: number;
+      bill_date: string;
+      bill_no: number;
+      bill_id: number;
+    }>(`
+      SELECT 
+        b.vehicle_model,
+        bi.product_name,
+        bi.qty,
+        bi.amount,
+        b.bill_date,
+        b.bill_no,
+        bi.bill_id
+      FROM bill_items bi
+      JOIN bills b ON bi.bill_id = b.id
+      WHERE b.vehicle_model IS NOT NULL AND b.vehicle_model != ''
+        AND bi.product_name IS NOT NULL AND bi.product_name != ''
+      ORDER BY b.bill_date DESC, b.bill_no DESC, bi.id DESC
+    `);
+
+    const latestPrices = new Map<string, { modelName: string; productName: string; unitPrice: number }>();
+
+    for (const item of historicalItems) {
+      const normModel = item.vehicle_model.trim().replace(/\s+/g, ' ').toUpperCase();
+      const normProd = item.product_name.trim().toUpperCase();
+      if (!normModel || !normProd) continue;
+
+      const key = `${normModel}|||${normProd}`;
+      if (!latestPrices.has(key)) {
+        const qtyNum = Number(item.qty) || 1;
+        const amtNum = Number(item.amount) || 0;
+        const unitPrice = qtyNum > 0 ? amtNum / qtyNum : amtNum;
+        latestPrices.set(key, { modelName: normModel, productName: normProd, unitPrice });
+      }
+    }
+
+    for (const { modelName, productName, unitPrice } of latestPrices.values()) {
+      let model = await dbGet<{ id: number }>('SELECT id FROM vehicle_models WHERE name = ?', [modelName]);
+      if (!model) {
+        const res = await dbRun('INSERT INTO vehicle_models (name) VALUES (?)', [modelName]);
+        model = { id: res.lastID };
+      }
+
+      let prod = await dbGet<{ id: number }>('SELECT id FROM products WHERE name = ?', [productName]);
+      if (!prod) {
+        const res = await dbRun(
+          'INSERT INTO products (name, stock_qty, selling_price) VALUES (?, ?, ?)',
+          [productName, 100, unitPrice]
+        );
+        prod = { id: res.lastID };
+      }
+
+      await dbRun(
+        `INSERT OR IGNORE INTO model_product_prices (vehicle_model_id, product_id, price) VALUES (?, ?, ?)`,
+        [model.id, prod.id, unitPrice]
+      );
+    }
+
+    console.log(`Successfully migrated ${latestPrices.size} model-product pricing entries from historical billing records.`);
+  } catch (err) {
+    console.error('Error migrating model product prices:', err);
   }
 }

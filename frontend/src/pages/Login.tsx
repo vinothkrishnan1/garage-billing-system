@@ -33,6 +33,8 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
       console.error('Login error:', err);
       if (err.response && err.response.data && err.response.data.message) {
         setErrorMsg(err.response.data.message);
+      } else if (err.code === 'ERR_NETWORK' || !err.response) {
+        setErrorMsg('Unable to connect to backend server. Please ensure backend server is running on port 5000.');
       } else {
         setErrorMsg('Invalid username or password.');
       }

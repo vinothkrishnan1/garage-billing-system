@@ -153,7 +153,13 @@ export const createBill = async (req: Request, res: Response) => {
 
     const newBillId = billRes.lastID;
 
-    // 3. Process items & Auto-create Products into Product Master
+    // 3. Process items & Auto-create Products into Product Master & Auto-update Vehicle Model Price
+    let modelIdForPrices: number | null = null;
+    if (cleanModel !== '') {
+      const modelObj = await dbGet<{ id: number }>('SELECT id FROM vehicle_models WHERE name = ?', [cleanModel]);
+      if (modelObj) modelIdForPrices = modelObj.id;
+    }
+
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       const prodName = (item.product_name || '').trim().toUpperCase();
@@ -161,15 +167,19 @@ export const createBill = async (req: Request, res: Response) => {
       const amount = Number(item.amount) || 0;
 
       if (prodName !== '' && amount >= 0) {
+        const unitPrice = qty > 0 ? amount / qty : amount;
+
         // Check Product Master auto-update/create
-        const existingProd = await dbGet('SELECT id FROM products WHERE name = ?', [prodName]);
+        let existingProd = await dbGet<{ id: number }>('SELECT id FROM products WHERE name = ?', [prodName]);
+        let prodId: number;
         if (!existingProd) {
-          // Auto-insert product into master
-          const unitPrice = qty > 0 ? amount / qty : amount;
-          await dbRun(
+          const prodRes = await dbRun(
             'INSERT INTO products (name, stock_qty, selling_price) VALUES (?, ?, ?)',
             [prodName, 100, unitPrice]
           );
+          prodId = prodRes.lastID;
+        } else {
+          prodId = existingProd.id;
         }
 
         // Insert item line
@@ -177,6 +187,17 @@ export const createBill = async (req: Request, res: Response) => {
           'INSERT INTO bill_items (bill_id, s_no, product_name, qty, amount) VALUES (?, ?, ?, ?, ?)',
           [newBillId, item.s_no || (i + 1), prodName, qty, amount]
         );
+
+        // Auto-update master price for this (vehicle_model + product)
+        if (modelIdForPrices && prodId) {
+          await dbRun(
+            `INSERT INTO model_product_prices (vehicle_model_id, product_id, price, updated_at)
+             VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(vehicle_model_id, product_id)
+             DO UPDATE SET price = excluded.price, updated_at = CURRENT_TIMESTAMP`,
+            [modelIdForPrices, prodId, unitPrice]
+          );
+        }
       }
     }
 
@@ -247,6 +268,12 @@ export const updateBill = async (req: Request, res: Response) => {
       // Re-create items
       await dbRun('DELETE FROM bill_items WHERE bill_id = ?', [id]);
 
+      let modelIdForPrices: number | null = null;
+      if (cleanModel !== '') {
+        const modelObj = await dbGet<{ id: number }>('SELECT id FROM vehicle_models WHERE name = ?', [cleanModel]);
+        if (modelObj) modelIdForPrices = modelObj.id;
+      }
+
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         const prodName = (item.product_name || '').trim().toUpperCase();
@@ -254,20 +281,35 @@ export const updateBill = async (req: Request, res: Response) => {
         const amount = Number(item.amount) || 0;
 
         if (prodName !== '' && amount >= 0) {
+          const unitPrice = qty > 0 ? amount / qty : amount;
+
           // Check Product Master
-          const existingProd = await dbGet('SELECT id FROM products WHERE name = ?', [prodName]);
+          let existingProd = await dbGet<{ id: number }>('SELECT id FROM products WHERE name = ?', [prodName]);
+          let prodId: number;
           if (!existingProd) {
-            const unitPrice = qty > 0 ? amount / qty : amount;
-            await dbRun(
+            const prodRes = await dbRun(
               'INSERT INTO products (name, stock_qty, selling_price) VALUES (?, ?, ?)',
               [prodName, 100, unitPrice]
             );
+            prodId = prodRes.lastID;
+          } else {
+            prodId = existingProd.id;
           }
 
           await dbRun(
             'INSERT INTO bill_items (bill_id, s_no, product_name, qty, amount) VALUES (?, ?, ?, ?, ?)',
             [id, item.s_no || (i + 1), prodName, qty, amount]
           );
+
+          if (modelIdForPrices && prodId) {
+            await dbRun(
+              `INSERT INTO model_product_prices (vehicle_model_id, product_id, price, updated_at)
+               VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+               ON CONFLICT(vehicle_model_id, product_id)
+               DO UPDATE SET price = excluded.price, updated_at = CURRENT_TIMESTAMP`,
+              [modelIdForPrices, prodId, unitPrice]
+            );
+          }
         }
       }
     }
