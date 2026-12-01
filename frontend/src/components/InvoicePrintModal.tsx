@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { X, Share2, Download, FileText, AlertTriangle, CheckCircle } from 'lucide-react';
 import { Bill } from '../types';
 import { InvoiceDocument } from './InvoiceDocument';
@@ -21,6 +21,21 @@ type ShareStatus =
 
 export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({ bill, onClose }) => {
   const [isExporting, setIsExporting] = useState(false);
+
+  // The invoice is a fixed A4-width sheet (190mm ~ 718px). On narrow screens, shrink the PREVIEW to fit.
+  // The zoom is applied on a wrapper outside #printable-invoice, so the generated PDF is unaffected.
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [previewZoom, setPreviewZoom] = useState(1);
+  useEffect(() => {
+    const el = previewRef.current;
+    if (!el) return;
+    const INVOICE_WIDTH_PX = 718;
+    const update = () => setPreviewZoom(Math.min(1, Math.max(0.3, (el.clientWidth - 24) / INVOICE_WIDTH_PX)));
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const [shareStatus, setShareStatus] = useState<ShareStatus>('idle');
   const [shareError, setShareError] = useState<string>('');
 
@@ -194,7 +209,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({ bill, onCl
       <div className="bg-white rounded-xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
 
         {/* Modal Header */}
-        <div className="px-6 py-4 bg-slate-900 text-white flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 gap-4">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 bg-slate-900 text-white flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 gap-4">
           <div className="flex items-center space-x-3">
             <div className="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center text-white font-bold">
               <FileText className="w-5 h-5" />
@@ -297,13 +312,15 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({ bill, onCl
         )}
 
         {/* Printable Invoice Preview */}
-        <div className="flex-1 overflow-auto p-4 bg-slate-100 min-w-0">
-          <InvoiceDocument bill={bill} />
+        <div ref={previewRef} className="flex-1 overflow-auto p-2 sm:p-4 bg-slate-100 min-w-0">
+          <div className="invoice-zoom" style={{ zoom: previewZoom }}>
+            <InvoiceDocument bill={bill} />
+          </div>
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-3 bg-white border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
-          <div>
+        <div className="px-4 sm:px-6 py-3 bg-white border-t border-slate-200 flex items-center justify-between gap-3 text-xs text-slate-500">
+          <div className="hidden sm:block">
             <span>Share sends the actual PDF file to WhatsApp, Gmail, and other apps.</span>
           </div>
           <button
