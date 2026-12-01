@@ -52,6 +52,9 @@ export const DailyRevenueLineChart: React.FC<DailyRevenueLineChartProps> = ({ da
         </div>
       </div>
 
+      {/* On phones the chart keeps a readable minimum width and scrolls sideways instead of shrinking */}
+      <div className="overflow-x-auto">
+      <div className="relative min-w-[560px]">
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto overflow-visible">
         {/* Horizontal Grid lines */}
         {[0, 0.25, 0.5, 0.75, 1].map((ratio, i) => {
@@ -97,6 +100,8 @@ export const DailyRevenueLineChart: React.FC<DailyRevenueLineChartProps> = ({ da
           <div>Received: <span className="font-bold text-emerald-400">₹{pointsTotal[hoveredIdx].received.toLocaleString('en-IN')}</span></div>
         </div>
       )}
+      </div>
+      </div>
     </div>
   );
 };

@@ -13,6 +13,7 @@ interface DashboardProps {
 export const Dashboard: React.FC<DashboardProps> = ({ onNewBill, onViewBill, onViewAllHistory }) => {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     loadStats();
@@ -21,10 +22,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNewBill, onViewBill, onV
   const loadStats = async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const data = await fetchDashboardStats();
       setStats(data);
     } catch (err) {
       console.error('Failed to load dashboard stats:', err);
+      setLoadError('Could not load the dashboard. The server may be waking up or unreachable. Please retry in a moment.');
     } finally {
       setLoading(false);
     }
@@ -183,7 +186,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNewBill, onViewBill, onV
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-slate-600">
+          <table className="responsive-table w-full text-left text-sm text-slate-600">
             <thead className="bg-slate-50 text-slate-700 font-bold uppercase text-xs border-b border-slate-200">
               <tr>
                 <th className="px-6 py-3">Bill No</th>
@@ -200,6 +203,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNewBill, onViewBill, onV
                 <tr>
                   <td colSpan={7} className="px-6 py-8 text-center text-slate-400">Loading recent bills...</td>
                 </tr>
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={7} className="px-6 py-8 text-center text-red-500">{loadError}</td>
+                </tr>
               ) : !stats?.recentBills || stats.recentBills.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-6 py-8 text-center text-slate-400">No bills generated yet.</td>
@@ -207,17 +214,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNewBill, onViewBill, onV
               ) : (
                 stats.recentBills.map((bill) => (
                   <tr key={bill.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-6 py-4 font-bold text-indigo-900">#{formatBillNo(bill.bill_no)}</td>
-                    <td className="px-6 py-4">{bill.bill_date}</td>
-                    <td className="px-6 py-4 font-bold text-slate-900 uppercase">{bill.vehicle_number}</td>
-                    <td className="px-6 py-4 uppercase">{bill.customer_name}</td>
-                    <td className="px-6 py-4 text-right font-extrabold text-slate-900">
+                    <td data-label="Bill No" className="px-6 py-4 font-bold text-indigo-900">#{formatBillNo(bill.bill_no)}</td>
+                    <td data-label="Date" className="px-6 py-4">{bill.bill_date}</td>
+                    <td data-label="Vehicle Number" className="px-6 py-4 font-bold text-slate-900 uppercase">{bill.vehicle_number}</td>
+                    <td data-label="Customer Name" className="px-6 py-4 uppercase">{bill.customer_name}</td>
+                    <td data-label="Total Amount" className="px-6 py-4 text-right font-extrabold text-slate-900">
                       ₹ {bill.total_amount.toLocaleString('en-IN')}
                     </td>
-                    <td className="px-6 py-4 text-right font-bold text-blue-800">
+                    <td data-label="Balance" className="px-6 py-4 text-right font-bold text-blue-800">
                       ₹ {bill.balance_amount.toLocaleString('en-IN')}
                     </td>
-                    <td className="px-6 py-4 text-center">
+                    <td data-label="Action" className="px-6 py-4 text-center">
                       <button
                         onClick={() => handleViewBillClick(bill.id!)}
                         className="inline-flex items-center space-x-1 text-xs bg-slate-100 hover:bg-indigo-50 text-slate-800 hover:text-indigo-700 font-bold px-3 py-1.5 rounded-lg border border-slate-200 transition-colors"

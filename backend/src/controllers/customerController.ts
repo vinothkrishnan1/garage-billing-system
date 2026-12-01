@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { dbAll, dbGet, dbRun } from '../db/database';
+import { readPageRequest, runPaged } from '../utils/pagination';
 
 export const getCustomers = async (req: Request, res: Response) => {
   try {
@@ -11,6 +12,13 @@ export const getCustomers = async (req: Request, res: Response) => {
       const term = `%${search}%`;
       params.push(term, term, term, term);
     }
+    const pageReq = readPageRequest(req.query);
+    if (pageReq) {
+      // id tiebreaker keeps page boundaries stable when created_at values are equal
+      const { rows, info } = await runPaged(sql + ' ORDER BY created_at DESC, id DESC', params, pageReq);
+      return res.json({ success: true, data: rows, pagination: info });
+    }
+
     sql += ' ORDER BY created_at DESC';
     const customers = await dbAll(sql, params);
     res.json({ success: true, data: customers });

@@ -1,12 +1,28 @@
-import React, { useState, useEffect } from 'react';
-import { fetchCustomers, createCustomer, updateCustomer, deleteCustomer } from '../services/api';
+import React, { useState } from 'react';
+import { fetchCustomersPage, createCustomer, updateCustomer, deleteCustomer } from '../services/api';
+import { PaginationBar } from '../components/PaginationBar';
+import { usePagedList } from '../hooks/usePagedList';
 import { Customer } from '../types';
 import { Plus, Search, Edit, Trash2, Users, X, AlertCircle } from 'lucide-react';
 
 export const CustomerMaster: React.FC = () => {
-  const [customers, setCustomers] = useState<Customer[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
+  const {
+    items: customers,
+    loading,
+    loadError,
+    search,
+    setSearch,
+    page,
+    pageSize,
+    total,
+    totalPages,
+    goToPage,
+    changePageSize,
+    reload
+  } = usePagedList<Customer>(
+    ({ search, page, pageSize }) => fetchCustomersPage(search, page, pageSize),
+    'Could not load customers. The server may be waking up or unreachable. Please retry in a moment.'
+  );
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -19,25 +35,8 @@ export const CustomerMaster: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState('');
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
 
-  useEffect(() => {
-    loadCustomers();
-  }, []);
-
-  const loadCustomers = async () => {
-    try {
-      setLoading(true);
-      const data = await fetchCustomers(search);
-      setCustomers(data);
-    } catch (err) {
-      console.error('Error fetching customers:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSearch(e.target.value);
-    fetchCustomers(e.target.value).then(setCustomers);
   };
 
   const handleOpenAddModal = () => {
@@ -94,7 +93,7 @@ export const CustomerMaster: React.FC = () => {
       }
 
       setIsModalOpen(false);
-      loadCustomers();
+      reload();
     } catch (err: any) {
       setErrorMsg(err.response?.data?.message || 'Failed to save customer');
     }
@@ -103,8 +102,8 @@ export const CustomerMaster: React.FC = () => {
   const handleDelete = async (id: number) => {
     try {
       await deleteCustomer(id);
-      setCustomers((prev) => prev.filter((c) => c.id !== id));
       setDeleteConfirmId(null);
+      await reload(customers.length === 1);
     } catch (err) {
       alert('Failed to delete customer record');
     }
@@ -148,14 +147,24 @@ export const CustomerMaster: React.FC = () => {
         </div>
 
         <span className="text-xs font-semibold text-slate-500">
-          Total Vehicles: {customers.length}
+          Total Vehicles: {total}
         </span>
       </div>
 
       {/* Customers Table */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <PaginationBar
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          totalPages={totalPages}
+          loading={loading}
+          itemLabel="customers"
+          onPageChange={goToPage}
+          onPageSizeChange={changePageSize}
+        />
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-slate-600">
+          <table className="responsive-table w-full text-left text-sm text-slate-600">
             <thead className="bg-slate-800 text-white font-bold uppercase text-xs">
               <tr>
                 <th className="px-6 py-3">Vehicle Number</th>
@@ -171,6 +180,10 @@ export const CustomerMaster: React.FC = () => {
                 <tr>
                   <td colSpan={6} className="px-6 py-8 text-center text-slate-400">Loading customers master...</td>
                 </tr>
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={6} className="px-6 py-8 text-center text-red-500">{loadError}</td>
+                </tr>
               ) : customers.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-6 py-8 text-center text-slate-400">No customer records found.</td>
@@ -178,22 +191,22 @@ export const CustomerMaster: React.FC = () => {
               ) : (
                 customers.map((cust) => (
                   <tr key={cust.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-6 py-4 font-black text-indigo-950 uppercase tracking-wide">
+                    <td data-label="Vehicle Number" className="px-6 py-4 font-black text-indigo-950 uppercase tracking-wide">
                       {cust.vehicle_number}
                     </td>
-                    <td className="px-6 py-4 font-bold text-slate-700 uppercase text-xs">
+                    <td data-label="Model" className="px-6 py-4 font-bold text-slate-700 uppercase text-xs">
                       {cust.vehicle_model}
                     </td>
-                    <td className="px-6 py-4 uppercase font-bold text-slate-900">
+                    <td data-label="Customer Name" className="px-6 py-4 uppercase font-bold text-slate-900">
                       {cust.customer_name}
                     </td>
-                    <td className="px-6 py-4 text-slate-700">
+                    <td data-label="Mobile Number" className="px-6 py-4 text-slate-700">
                       {cust.mobile_number}
                     </td>
-                    <td className="px-6 py-4 text-center font-semibold text-slate-600">
+                    <td data-label="Last KM" className="px-6 py-4 text-center font-semibold text-slate-600">
                       {cust.km_driven ? `${cust.km_driven} km` : '-'}
                     </td>
-                    <td className="px-6 py-4 text-center">
+                    <td data-label="Actions" className="px-6 py-4 text-center">
                       <div className="flex items-center justify-center space-x-2">
                         <button
                           onClick={() => handleOpenEditModal(cust)}

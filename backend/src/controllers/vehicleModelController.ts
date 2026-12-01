@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
-import { dbAll, dbGet, dbRun } from '../db/database';
+import { dbAll, dbGet, dbRun, dbBatch, BatchStatement } from '../db/database';
+import { readPageRequest, runPaged } from '../utils/pagination';
 
 // Helper to normalize vehicle model names for duplicate checks
 export const normalizeVehicleModelName = (name: string): string => {
@@ -16,6 +17,13 @@ export const getVehicleModels = async (req: Request, res: Response) => {
       params.push(`%${search}%`);
     }
     sql += ' ORDER BY name ASC';
+
+    const pageReq = readPageRequest(req.query);
+    if (pageReq) {
+      const { rows, info } = await runPaged(sql, params, pageReq);
+      return res.json({ success: true, data: rows, pagination: info });
+    }
+
     const models = await dbAll(sql, params);
     res.json({ success: true, data: models });
   } catch (error: any) {
@@ -143,18 +151,24 @@ export const bulkUpdateVehicleModelProducts = async (req: Request, res: Response
       return res.status(400).json({ success: false, message: 'Prices list must be an array' });
     }
 
+    // All price upserts are sent as ONE atomic batch (previously one network round trip per product)
+    const statements: BatchStatement[] = [];
     for (const item of prices) {
       const prodId = Number(item.product_id);
       const priceVal = Number(item.price);
       if (prodId && !isNaN(priceVal) && priceVal >= 0) {
-        await dbRun(`
-          INSERT INTO model_product_prices (vehicle_model_id, product_id, price, updated_at)
-          VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-          ON CONFLICT(vehicle_model_id, product_id)
-          DO UPDATE SET price = excluded.price, updated_at = CURRENT_TIMESTAMP
-        `, [id, prodId, priceVal]);
+        statements.push({
+          sql: `
+            INSERT INTO model_product_prices (vehicle_model_id, product_id, price, updated_at)
+            VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(vehicle_model_id, product_id)
+            DO UPDATE SET price = excluded.price, updated_at = CURRENT_TIMESTAMP
+          `,
+          args: [id, prodId, priceVal]
+        });
       }
     }
+    await dbBatch(statements);
 
     res.json({ success: true, message: 'Model product prices updated successfully' });
   } catch (error: any) {

@@ -11,16 +11,6 @@ export const getAnalyticsSummary = async (req: Request, res: Response) => {
     const paymentStatusFilter = (req.query.paymentStatus as string) || 'all';
 
     // 1. Fetch products for cost price reference if present
-    const allProducts = await dbAll<{ name: string; selling_price: number; cost_price?: number }>('SELECT * FROM products');
-    const productCostMap = new Map<string, number>();
-    let hasCostData = false;
-    for (const p of allProducts) {
-      if (p.cost_price && p.cost_price > 0) {
-        productCostMap.set(p.name.toUpperCase(), p.cost_price);
-        hasCostData = true;
-      }
-    }
-
     // 2. Build SQL query for Bills
     let billSql = 'SELECT * FROM bills WHERE 1=1';
     let billParams: any[] = [];
@@ -50,7 +40,21 @@ export const getAnalyticsSummary = async (req: Request, res: Response) => {
 
     billSql += ' ORDER BY bill_date ASC, bill_no ASC';
 
-    let bills = await dbAll(billSql, billParams);
+    // Products and bills are independent queries: fetch concurrently
+    const [allProducts, billRows] = await Promise.all([
+      dbAll<{ name: string; selling_price: number; cost_price?: number }>('SELECT * FROM products'),
+      dbAll(billSql, billParams)
+    ]);
+    let bills = billRows;
+
+    const productCostMap = new Map<string, number>();
+    let hasCostData = false;
+    for (const p of allProducts) {
+      if (p.cost_price && p.cost_price > 0) {
+        productCostMap.set(p.name.toUpperCase(), p.cost_price);
+        hasCostData = true;
+      }
+    }
 
     // If productFilter specified, filter bills to those containing that product
     let allItems: any[] = [];
@@ -280,6 +284,50 @@ export const getAnalyticsSummary = async (req: Request, res: Response) => {
   }
 };
 
+interface DailyProductTotals {
+  billsCount: number;
+  qtySold: number;
+  billedAmount: number;
+  receivedAmount: number;
+  pendingAmount: number;
+}
+
+// One query for all requested dates (previously 2 sequential queries per day = up to 62 round trips/month).
+// Same per-item maths as before: received = amount * (advance / total) per parent bill.
+async function loadProductTotalsByDate(dates: string[], cleanProdName: string): Promise<Map<string, DailyProductTotals>> {
+  const placeholders = dates.map(() => '?').join(',');
+  const rows = await dbAll(
+    `SELECT bi.bill_id, bi.qty, bi.amount, b.bill_date, b.total_amount, b.advance_amount
+     FROM bill_items bi
+     JOIN bills b ON b.id = bi.bill_id
+     WHERE b.bill_date IN (${placeholders}) AND UPPER(bi.product_name) = ?`,
+    [...dates, cleanProdName]
+  );
+
+  const totals = new Map<string, DailyProductTotals>();
+  const billIdsByDate = new Map<string, Set<number>>();
+  for (const d of dates) {
+    totals.set(d, { billsCount: 0, qtySold: 0, billedAmount: 0, receivedAmount: 0, pendingAmount: 0 });
+    billIdsByDate.set(d, new Set<number>());
+  }
+
+  for (const row of rows) {
+    const t = totals.get(row.bill_date as string);
+    if (!t) continue;
+    billIdsByDate.get(row.bill_date as string)!.add(Number(row.bill_id));
+    const ratio = row.total_amount > 0 ? row.advance_amount / row.total_amount : 1;
+    const amt = Number(row.amount) || 0;
+    const qty = Number(row.qty) || 0;
+    const itemRec = amt * ratio;
+    t.qtySold += qty;
+    t.billedAmount += amt;
+    t.receivedAmount += itemRec;
+    t.pendingAmount += amt - itemRec;
+  }
+  for (const [d, ids] of billIdsByDate) totals.get(d)!.billsCount = ids.size;
+  return totals;
+}
+
 export const getProductWeeklyPerformance = async (req: Request, res: Response) => {
   try {
     const productName = (req.query.productName as string) || '';
@@ -301,56 +349,27 @@ export const getProductWeeklyPerformance = async (req: Request, res: Response) =
 
     const cleanProdName = productName.trim().toUpperCase();
 
+    const weekDates: string[] = [];
     for (let i = 0; i < 7; i++) {
       const currentDate = new Date(monday);
       currentDate.setDate(monday.getDate() + i);
-      const dateStr = currentDate.toISOString().split('T')[0];
+      weekDates.push(currentDate.toISOString().split('T')[0]);
+    }
+    const totalsByDate = await loadProductTotalsByDate(weekDates, cleanProdName);
 
-      // Query bills on dateStr
-      const dayBills = await dbAll('SELECT * FROM bills WHERE bill_date = ?', [dateStr]);
-      let dayBillsCount = 0;
-      let dayQty = 0;
-      let dayBilled = 0;
-      let dayReceived = 0;
-      let dayPending = 0;
-
-      if (dayBills.length > 0) {
-        const billIds = dayBills.map((b) => b.id);
-        const placeholders = billIds.map(() => '?').join(',');
-        const items = await dbAll(`SELECT * FROM bill_items WHERE bill_id IN (${placeholders}) AND UPPER(product_name) = ?`, [...billIds, cleanProdName]);
-
-        const parentBillMap = new Map(dayBills.map((b) => [b.id, b]));
-        const uniqueBillIdsInDay = new Set<number>();
-
-        for (const item of items) {
-          uniqueBillIdsInDay.add(item.bill_id);
-          const parent = parentBillMap.get(item.bill_id);
-          if (parent) {
-            const ratio = parent.total_amount > 0 ? parent.advance_amount / parent.total_amount : 1;
-            const amt = Number(item.amount) || 0;
-            const qty = Number(item.qty) || 0;
-            const itemRec = amt * ratio;
-
-            dayQty += qty;
-            dayBilled += amt;
-            dayReceived += itemRec;
-            dayPending += (amt - itemRec);
-          }
-        }
-        dayBillsCount = uniqueBillIdsInDay.size;
-      }
-
+    weekDates.forEach((dateStr, i) => {
+      const t = totalsByDate.get(dateStr)!;
       daysData.push({
         dayName: weekDays[i],
         date: dateStr,
-        billsCount: dayBillsCount,
-        qtySold: dayQty,
-        billedAmount: dayBilled,
-        receivedAmount: dayReceived,
-        pendingAmount: dayPending,
+        billsCount: t.billsCount,
+        qtySold: t.qtySold,
+        billedAmount: t.billedAmount,
+        receivedAmount: t.receivedAmount,
+        pendingAmount: t.pendingAmount,
         profit: null
       });
-    }
+    });
 
     res.json({ success: true, data: daysData });
   } catch (error: any) {
@@ -375,54 +394,26 @@ export const getProductMonthlyPerformance = async (req: Request, res: Response) 
 
     const monthStr = month < 10 ? `0${month}` : `${month}`;
 
+    const monthDates: string[] = [];
     for (let day = 1; day <= daysInMonth; day++) {
       const dayStr = day < 10 ? `0${day}` : `${day}`;
-      const dateStr = `${year}-${monthStr}-${dayStr}`;
+      monthDates.push(`${year}-${monthStr}-${dayStr}`);
+    }
+    const totalsByDate = await loadProductTotalsByDate(monthDates, cleanProdName);
 
-      const dayBills = await dbAll('SELECT * FROM bills WHERE bill_date = ?', [dateStr]);
-      let dayBillsCount = 0;
-      let dayQty = 0;
-      let dayBilled = 0;
-      let dayReceived = 0;
-      let dayPending = 0;
-
-      if (dayBills.length > 0) {
-        const billIds = dayBills.map((b) => b.id);
-        const placeholders = billIds.map(() => '?').join(',');
-        const items = await dbAll(`SELECT * FROM bill_items WHERE bill_id IN (${placeholders}) AND UPPER(product_name) = ?`, [...billIds, cleanProdName]);
-
-        const parentBillMap = new Map(dayBills.map((b) => [b.id, b]));
-        const uniqueBillIdsInDay = new Set<number>();
-
-        for (const item of items) {
-          uniqueBillIdsInDay.add(item.bill_id);
-          const parent = parentBillMap.get(item.bill_id);
-          if (parent) {
-            const ratio = parent.total_amount > 0 ? parent.advance_amount / parent.total_amount : 1;
-            const amt = Number(item.amount) || 0;
-            const qty = Number(item.qty) || 0;
-            const itemRec = amt * ratio;
-
-            dayQty += qty;
-            dayBilled += amt;
-            dayReceived += itemRec;
-            dayPending += (amt - itemRec);
-          }
-        }
-        dayBillsCount = uniqueBillIdsInDay.size;
-      }
-
+    monthDates.forEach((dateStr, idx) => {
+      const t = totalsByDate.get(dateStr)!;
       daysData.push({
-        dayNumber: day,
+        dayNumber: idx + 1,
         date: dateStr,
-        billsCount: dayBillsCount,
-        qtySold: dayQty,
-        billedAmount: dayBilled,
-        receivedAmount: dayReceived,
-        pendingAmount: dayPending,
+        billsCount: t.billsCount,
+        qtySold: t.qtySold,
+        billedAmount: t.billedAmount,
+        receivedAmount: t.receivedAmount,
+        pendingAmount: t.pendingAmount,
         profit: null
       });
-    }
+    });
 
     res.json({ success: true, data: daysData });
   } catch (error: any) {
@@ -440,24 +431,36 @@ export const getCustomerReportDetail = async (req: Request, res: Response) => {
 
     const decodedVehicle = decodeURIComponent(vehicleNumber).trim().toUpperCase();
 
-    // Fetch customer details
-    const customer = await dbGet('SELECT * FROM customers WHERE UPPER(vehicle_number) = ?', [decodedVehicle]);
-    const bills = await dbAll('SELECT * FROM bills WHERE UPPER(vehicle_number) = ? ORDER BY bill_date DESC, bill_no DESC', [decodedVehicle]);
+    // Customer + bills are independent: fetch concurrently
+    const [customer, bills] = await Promise.all([
+      dbGet('SELECT * FROM customers WHERE UPPER(vehicle_number) = ?', [decodedVehicle]),
+      dbAll('SELECT * FROM bills WHERE UPPER(vehicle_number) = ? ORDER BY bill_date DESC, bill_no DESC', [decodedVehicle])
+    ]);
 
     let totalBilled = 0;
     let totalReceived = 0;
     let totalPending = 0;
+    for (const b of bills) {
+      totalBilled += b.total_amount || 0;
+      totalReceived += b.advance_amount || 0;
+      totalPending += b.balance_amount || 0;
+    }
 
-    const billsWithItems = await Promise.all(
-      bills.map(async (b) => {
-        totalBilled += b.total_amount || 0;
-        totalReceived += b.advance_amount || 0;
-        totalPending += b.balance_amount || 0;
-
-        const items = await dbAll('SELECT * FROM bill_items WHERE bill_id = ? ORDER BY s_no ASC', [b.id]);
-        return { ...b, items };
-      })
-    );
+    // One query for every bill's items instead of one query per bill
+    const itemsByBill = new Map<number, any[]>();
+    if (bills.length > 0) {
+      const ids = bills.map((b) => b.id);
+      const allItems = await dbAll(
+        `SELECT * FROM bill_items WHERE bill_id IN (${ids.map(() => '?').join(',')}) ORDER BY bill_id, s_no ASC`,
+        ids
+      );
+      for (const it of allItems) {
+        const key = Number(it.bill_id);
+        if (!itemsByBill.has(key)) itemsByBill.set(key, []);
+        itemsByBill.get(key)!.push(it);
+      }
+    }
+    const billsWithItems = bills.map((b) => ({ ...b, items: itemsByBill.get(Number(b.id)) || [] }));
 
     res.json({
       success: true,

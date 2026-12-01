@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { dbAll, dbGet, dbRun } from '../db/database';
+import { dbAll, dbGet, dbRun, dbBatch, BatchStatement } from '../db/database';
 import { expenseService } from './expenseController';
 import puppeteer from 'puppeteer';
 import chromium from '@sparticuz/chromium';
@@ -46,6 +46,24 @@ export const getBills = async (req: Request, res: Response) => {
       params.push(endDate);
     }
 
+    // Optional pagination: only when ?page= is supplied (otherwise behaves exactly as before)
+    if (req.query.page !== undefined) {
+      const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+      const pageSize = Math.min(200, Math.max(1, parseInt(req.query.pageSize as string, 10) || 25));
+      const where = sql.slice('SELECT * FROM bills'.length);
+
+      const [rows, countRow] = await Promise.all([
+        dbAll(`SELECT * FROM bills${where} ORDER BY bill_no DESC LIMIT ? OFFSET ?`, [...params, pageSize, (page - 1) * pageSize]),
+        dbGet<{ total: number }>(`SELECT COUNT(*) as total FROM bills${where}`, params)
+      ]);
+      const total = countRow ? Number(countRow.total) : 0;
+      return res.json({
+        success: true,
+        data: rows,
+        pagination: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) }
+      });
+    }
+
     sql += ' ORDER BY bill_no DESC';
 
     const bills = await dbAll(sql, params);
@@ -69,6 +87,48 @@ export const getBillById = async (req: Request, res: Response) => {
     res.status(500).json({ success: false, message: error.message });
   }
 };
+
+// Builds the statements that store a bill's line items, auto-create missing products and keep the
+// per-vehicle-model product prices up to date. Everything is expressed with sub-selects so the whole
+// bill can be written in ONE atomic batch (previously ~3 sequential database round trips per line item).
+function buildItemStatements(items: any[], billIdSql: string, billIdArgs: any[], cleanModel: string | null): BatchStatement[] {
+  const statements: BatchStatement[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const prodName = (item.product_name || '').trim().toUpperCase();
+    const qty = Number(item.qty) || 1;
+    const amount = Number(item.amount) || 0;
+
+    if (prodName !== '' && amount >= 0) {
+      const unitPrice = qty > 0 ? amount / qty : amount;
+
+      // Create the product in the master only if it does not exist yet (name is UNIQUE)
+      statements.push({
+        sql: `INSERT INTO products (name, stock_qty, selling_price)
+              SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM products WHERE name = ?)`,
+        args: [prodName, 100, unitPrice, prodName]
+      });
+
+      statements.push({
+        sql: `INSERT INTO bill_items (bill_id, s_no, product_name, qty, amount) VALUES (${billIdSql}, ?, ?, ?, ?)`,
+        args: [...billIdArgs, item.s_no || (i + 1), prodName, qty, amount]
+      });
+
+      // Auto-update master price for this (vehicle model + product)
+      if (cleanModel) {
+        statements.push({
+          sql: `INSERT INTO model_product_prices (vehicle_model_id, product_id, price, updated_at)
+                SELECT m.id, p.id, ?, CURRENT_TIMESTAMP FROM vehicle_models m, products p
+                WHERE m.name = ? AND p.name = ?
+                ON CONFLICT(vehicle_model_id, product_id)
+                DO UPDATE SET price = excluded.price, updated_at = CURRENT_TIMESTAMP`,
+          args: [unitPrice, cleanModel, prodName]
+        });
+      }
+    }
+  }
+  return statements;
+}
 
 export const createBill = async (req: Request, res: Response) => {
   try {
@@ -99,45 +159,43 @@ export const createBill = async (req: Request, res: Response) => {
     const advanceNum = Number(advance_amount) || 0;
     const balanceNum = totalNum - advanceNum;
 
-    // 0. Auto-create Vehicle Model in Master if non-empty and not already present
-    if (cleanModel !== '') {
-      const existingModel = await dbGet('SELECT id FROM vehicle_models WHERE name = ?', [cleanModel]);
-      if (!existingModel) {
-        await dbRun('INSERT OR IGNORE INTO vehicle_models (name) VALUES (?)', [cleanModel]);
-      }
-    }
-
-    // 1. Auto-update or auto-create Customer Master
-    let customerId: number | null = null;
-    const existingCust = await dbGet<{ id: number }>('SELECT id FROM customers WHERE vehicle_number = ?', [cleanVehicle]);
-    if (existingCust) {
-      customerId = existingCust.id;
-      await dbRun(
-        'UPDATE customers SET vehicle_model = ?, customer_name = ?, mobile_number = ?, km_driven = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-        [cleanModel || '', cleanName, cleanMobile, kmNum, customerId]
-      );
-    } else {
-      const custRes = await dbRun(
-        'INSERT INTO customers (vehicle_number, vehicle_model, km_driven, customer_name, mobile_number) VALUES (?, ?, ?, ?, ?)',
-        [cleanVehicle, cleanModel || '', kmNum, cleanName, cleanMobile]
-      );
-      customerId = custRes.lastID;
-    }
-
-    // Determine bill number
+    // Determine bill number (only needs a lookup when the client did not send one)
     let finalBillNo = bill_no;
     if (!finalBillNo) {
       const maxRow = await dbGet<{ maxBillNo: number | null }>('SELECT MAX(bill_no) as maxBillNo FROM bills');
       finalBillNo = (maxRow && maxRow.maxBillNo ? maxRow.maxBillNo : 0) + 1;
     }
 
+    // Everything below is written in ONE atomic batch: either the whole bill is saved or nothing is.
+    const statements: BatchStatement[] = [];
+
+    // 0. Auto-create Vehicle Model in Master if non-empty and not already present
+    if (cleanModel !== '') {
+      statements.push({
+        sql: 'INSERT INTO vehicle_models (name) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM vehicle_models WHERE name = ?)',
+        args: [cleanModel, cleanModel]
+      });
+    }
+
+    // 1. Auto-update or auto-create Customer Master (vehicle_number is UNIQUE)
+    statements.push({
+      sql: `UPDATE customers SET vehicle_model = ?, customer_name = ?, mobile_number = ?, km_driven = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE vehicle_number = ?`,
+      args: [cleanModel || '', cleanName, cleanMobile, kmNum, cleanVehicle]
+    });
+    statements.push({
+      sql: `INSERT INTO customers (vehicle_number, vehicle_model, km_driven, customer_name, mobile_number)
+            SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM customers WHERE vehicle_number = ?)`,
+      args: [cleanVehicle, cleanModel || '', kmNum, cleanName, cleanMobile, cleanVehicle]
+    });
+
     // 2. Insert Bill
-    const billRes = await dbRun(
-      `INSERT INTO bills (bill_no, customer_id, vehicle_number, vehicle_model, customer_name, mobile_number, km_driven, bill_date, total_amount, advance_amount, balance_amount, complaint)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
+    statements.push({
+      sql: `INSERT INTO bills (bill_no, customer_id, vehicle_number, vehicle_model, customer_name, mobile_number, km_driven, bill_date, total_amount, advance_amount, balance_amount, complaint)
+            VALUES (?, (SELECT id FROM customers WHERE vehicle_number = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
         finalBillNo,
-        customerId,
+        cleanVehicle,
         cleanVehicle,
         cleanModel,
         cleanName,
@@ -149,60 +207,21 @@ export const createBill = async (req: Request, res: Response) => {
         balanceNum,
         complaint || ''
       ]
-    );
+    });
 
-    const newBillId = billRes.lastID;
+    // 3. Items, product auto-creation and model price updates
+    statements.push(...buildItemStatements(items, '(SELECT id FROM bills WHERE bill_no = ?)', [finalBillNo], cleanModel));
 
-    // 3. Process items & Auto-create Products into Product Master & Auto-update Vehicle Model Price
-    let modelIdForPrices: number | null = null;
-    if (cleanModel !== '') {
-      const modelObj = await dbGet<{ id: number }>('SELECT id FROM vehicle_models WHERE name = ?', [cleanModel]);
-      if (modelObj) modelIdForPrices = modelObj.id;
-    }
+    // 4. Read the saved bill back inside the same round trip
+    statements.push({ sql: 'SELECT * FROM bills WHERE bill_no = ?', args: [finalBillNo] });
+    statements.push({
+      sql: 'SELECT * FROM bill_items WHERE bill_id = (SELECT id FROM bills WHERE bill_no = ?) ORDER BY s_no ASC',
+      args: [finalBillNo]
+    });
 
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      const prodName = (item.product_name || '').trim().toUpperCase();
-      const qty = Number(item.qty) || 1;
-      const amount = Number(item.amount) || 0;
-
-      if (prodName !== '' && amount >= 0) {
-        const unitPrice = qty > 0 ? amount / qty : amount;
-
-        // Check Product Master auto-update/create
-        let existingProd = await dbGet<{ id: number }>('SELECT id FROM products WHERE name = ?', [prodName]);
-        let prodId: number;
-        if (!existingProd) {
-          const prodRes = await dbRun(
-            'INSERT INTO products (name, stock_qty, selling_price) VALUES (?, ?, ?)',
-            [prodName, 100, unitPrice]
-          );
-          prodId = prodRes.lastID;
-        } else {
-          prodId = existingProd.id;
-        }
-
-        // Insert item line
-        await dbRun(
-          'INSERT INTO bill_items (bill_id, s_no, product_name, qty, amount) VALUES (?, ?, ?, ?, ?)',
-          [newBillId, item.s_no || (i + 1), prodName, qty, amount]
-        );
-
-        // Auto-update master price for this (vehicle_model + product)
-        if (modelIdForPrices && prodId) {
-          await dbRun(
-            `INSERT INTO model_product_prices (vehicle_model_id, product_id, price, updated_at)
-             VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-             ON CONFLICT(vehicle_model_id, product_id)
-             DO UPDATE SET price = excluded.price, updated_at = CURRENT_TIMESTAMP`,
-            [modelIdForPrices, prodId, unitPrice]
-          );
-        }
-      }
-    }
-
-    const createdBill = await dbGet('SELECT * FROM bills WHERE id = ?', [newBillId]);
-    const insertedItems = await dbAll('SELECT * FROM bill_items WHERE bill_id = ? ORDER BY s_no ASC', [newBillId]);
+    const results = await dbBatch(statements);
+    const createdBill = results[results.length - 2][0];
+    const insertedItems = results[results.length - 1];
 
     res.status(201).json({ success: true, data: { ...createdBill, items: insertedItems } });
   } catch (error: any) {
@@ -240,16 +259,19 @@ export const updateBill = async (req: Request, res: Response) => {
     const advanceNum = advance_amount !== undefined ? Number(advance_amount) : existingBill.advance_amount;
     const balanceNum = totalNum - advanceNum;
 
+    // The whole edit is written in ONE atomic batch (previously dozens of sequential round trips)
+    const statements: BatchStatement[] = [];
+
     if (cleanModel) {
-      const existingModel = await dbGet('SELECT id FROM vehicle_models WHERE name = ?', [cleanModel]);
-      if (!existingModel) {
-        await dbRun('INSERT OR IGNORE INTO vehicle_models (name) VALUES (?)', [cleanModel]);
-      }
+      statements.push({
+        sql: 'INSERT INTO vehicle_models (name) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM vehicle_models WHERE name = ?)',
+        args: [cleanModel, cleanModel]
+      });
     }
 
-    await dbRun(
-      `UPDATE bills SET vehicle_number = ?, vehicle_model = ?, customer_name = ?, mobile_number = ?, km_driven = ?, bill_date = ?, total_amount = ?, advance_amount = ?, balance_amount = ?, complaint = ? WHERE id = ?`,
-      [
+    statements.push({
+      sql: `UPDATE bills SET vehicle_number = ?, vehicle_model = ?, customer_name = ?, mobile_number = ?, km_driven = ?, bill_date = ?, total_amount = ?, advance_amount = ?, balance_amount = ?, complaint = ? WHERE id = ?`,
+      args: [
         cleanVehicle,
         cleanModel,
         cleanName,
@@ -262,60 +284,20 @@ export const updateBill = async (req: Request, res: Response) => {
         complaint !== undefined ? complaint : existingBill.complaint,
         id
       ]
-    );
+    });
 
     if (items && Array.isArray(items)) {
       // Re-create items
-      await dbRun('DELETE FROM bill_items WHERE bill_id = ?', [id]);
-
-      let modelIdForPrices: number | null = null;
-      if (cleanModel !== '') {
-        const modelObj = await dbGet<{ id: number }>('SELECT id FROM vehicle_models WHERE name = ?', [cleanModel]);
-        if (modelObj) modelIdForPrices = modelObj.id;
-      }
-
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        const prodName = (item.product_name || '').trim().toUpperCase();
-        const qty = Number(item.qty) || 1;
-        const amount = Number(item.amount) || 0;
-
-        if (prodName !== '' && amount >= 0) {
-          const unitPrice = qty > 0 ? amount / qty : amount;
-
-          // Check Product Master
-          let existingProd = await dbGet<{ id: number }>('SELECT id FROM products WHERE name = ?', [prodName]);
-          let prodId: number;
-          if (!existingProd) {
-            const prodRes = await dbRun(
-              'INSERT INTO products (name, stock_qty, selling_price) VALUES (?, ?, ?)',
-              [prodName, 100, unitPrice]
-            );
-            prodId = prodRes.lastID;
-          } else {
-            prodId = existingProd.id;
-          }
-
-          await dbRun(
-            'INSERT INTO bill_items (bill_id, s_no, product_name, qty, amount) VALUES (?, ?, ?, ?, ?)',
-            [id, item.s_no || (i + 1), prodName, qty, amount]
-          );
-
-          if (modelIdForPrices && prodId) {
-            await dbRun(
-              `INSERT INTO model_product_prices (vehicle_model_id, product_id, price, updated_at)
-               VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-               ON CONFLICT(vehicle_model_id, product_id)
-               DO UPDATE SET price = excluded.price, updated_at = CURRENT_TIMESTAMP`,
-              [modelIdForPrices, prodId, unitPrice]
-            );
-          }
-        }
-      }
+      statements.push({ sql: 'DELETE FROM bill_items WHERE bill_id = ?', args: [id] });
+      statements.push(...buildItemStatements(items, '?', [id], cleanModel));
     }
 
-    const updatedBill = await dbGet('SELECT * FROM bills WHERE id = ?', [id]);
-    const updatedItems = await dbAll('SELECT * FROM bill_items WHERE bill_id = ? ORDER BY s_no ASC', [id]);
+    statements.push({ sql: 'SELECT * FROM bills WHERE id = ?', args: [id] });
+    statements.push({ sql: 'SELECT * FROM bill_items WHERE bill_id = ? ORDER BY s_no ASC', args: [id] });
+
+    const results = await dbBatch(statements);
+    const updatedBill = results[results.length - 2][0];
+    const updatedItems = results[results.length - 1];
 
     res.json({ success: true, data: { ...updatedBill, items: updatedItems } });
   } catch (error: any) {
@@ -367,25 +349,44 @@ export const getDashboardStats = async (req: Request, res: Response) => {
   try {
     const today = new Date().toISOString().split('T')[0];
 
-    const todayBills = await dbAll('SELECT * FROM bills WHERE bill_date = ?', [today]);
-    const todayCount = todayBills.length;
-    const todayRevenue = todayBills.reduce((acc, b) => acc + (b.total_amount || 0), 0);
+    // Independent queries run in parallel (each is a network round trip to Turso)
+    const [
+      recentBillsRows,
+      custCountRow,
+      prodCountRow,
+      billCountsRow,
+      todayExpenses
+    ] = await Promise.all([
+      dbAll('SELECT * FROM bills WHERE bill_date = ? ORDER BY bill_no DESC', [today]),
+      dbGet<{ count: number }>('SELECT COUNT(*) as count FROM customers'),
+      dbGet<{ count: number }>('SELECT COUNT(*) as count FROM products'),
+      dbGet<{ total: number; paid: number | null; due: number | null }>(
+        'SELECT COUNT(*) as total, SUM(CASE WHEN balance_amount <= 0 THEN 1 ELSE 0 END) as paid, SUM(CASE WHEN balance_amount > 0 THEN 1 ELSE 0 END) as due FROM bills'
+      ),
+      expenseService.getTodayExpenses(today)
+    ]);
 
-    const custCountRow = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM customers');
-    const prodCountRow = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM products');
-    const totalBillsRow = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM bills');
-    const paidBillsRow = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM bills WHERE balance_amount <= 0');
-    const dueBillsRow = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM bills WHERE balance_amount > 0');
+    const todayCount = recentBillsRows.length;
+    const todayRevenue = recentBillsRows.reduce((acc, b) => acc + (b.total_amount || 0), 0);
+    const totalBillsRow = { count: billCountsRow ? Number(billCountsRow.total) : 0 };
+    const paidBillsRow = { count: billCountsRow ? Number(billCountsRow.paid || 0) : 0 };
+    const dueBillsRow = { count: billCountsRow ? Number(billCountsRow.due || 0) : 0 };
 
-    const recentBillsRows = await dbAll('SELECT * FROM bills WHERE bill_date = ? ORDER BY bill_no DESC', [today]);
-    const recentBills = await Promise.all(
-      recentBillsRows.map(async (b) => {
-        const items = await dbAll('SELECT * FROM bill_items WHERE bill_id = ? ORDER BY s_no ASC', [b.id]);
-        return { ...b, items };
-      })
-    );
-
-    const todayExpenses = await expenseService.getTodayExpenses(today);
+    // One query for all of today's bill items instead of one per bill
+    const itemsByBill = new Map<number, any[]>();
+    if (recentBillsRows.length > 0) {
+      const ids = recentBillsRows.map((b) => b.id);
+      const allItems = await dbAll(
+        `SELECT * FROM bill_items WHERE bill_id IN (${ids.map(() => '?').join(',')}) ORDER BY bill_id, s_no ASC`,
+        ids
+      );
+      for (const it of allItems) {
+        const key = Number(it.bill_id);
+        if (!itemsByBill.has(key)) itemsByBill.set(key, []);
+        itemsByBill.get(key)!.push(it);
+      }
+    }
+    const recentBills = recentBillsRows.map((b) => ({ ...b, items: itemsByBill.get(Number(b.id)) || [] }));
 
     res.json({
       success: true,

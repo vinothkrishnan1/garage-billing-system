@@ -8,6 +8,7 @@ export const ExpenseReport: React.FC = () => {
   const [endDate, setEndDate] = useState('');
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
 
   // Sorting
@@ -25,11 +26,13 @@ export const ExpenseReport: React.FC = () => {
   const loadReport = async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const data = await fetchExpenses('', startDate, endDate);
       setExpenses(data);
       setHasSearched(true);
     } catch (err) {
       console.error('Failed to load report:', err);
+      setLoadError('Could not load the report. The server may be waking up or unreachable. Please retry in a moment.');
     } finally {
       setLoading(false);
     }
@@ -135,6 +138,10 @@ export const ExpenseReport: React.FC = () => {
         </div>
       </form>
 
+      {loadError && (
+        <div className="bg-red-50 border border-red-200 text-red-600 text-sm font-medium rounded-xl px-4 py-3">{loadError}</div>
+      )}
+
       {/* Summary KPI Block */}
       {hasSearched && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
@@ -180,7 +187,7 @@ export const ExpenseReport: React.FC = () => {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-600">
+            <table className="responsive-table w-full text-left text-sm text-slate-600">
               <thead className="bg-slate-800 text-white font-bold uppercase text-xs select-none">
                 <tr>
                   <th className="px-6 py-3 cursor-pointer hover:bg-slate-900" onClick={handleToggleSort}>
@@ -202,9 +209,9 @@ export const ExpenseReport: React.FC = () => {
                 ) : (
                   expenses.map((exp) => (
                     <tr key={exp.id} className="hover:bg-slate-50 transition-colors">
-                      <td className="px-6 py-4 font-bold text-slate-900">{exp.date}</td>
-                      <td className="px-6 py-4">{exp.remarks || '-'}</td>
-                      <td className="px-6 py-4 text-right font-extrabold text-slate-950">
+                      <td data-label="Date" className="px-6 py-4 font-bold text-slate-900">{exp.date}</td>
+                      <td data-label="Remarks" className="px-6 py-4">{exp.remarks || '-'}</td>
+                      <td data-label="Amount" className="px-6 py-4 text-right font-extrabold text-slate-950">
                         ₹ {Number(exp.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </td>
                     </tr>

@@ -1,14 +1,23 @@
 import React, { useState, useEffect } from 'react';
-import { fetchExpenses, createExpense, updateExpense, deleteExpense, fetchServerDate } from '../services/api';
+import { fetchExpensesPage, createExpense, updateExpense, deleteExpense, fetchServerDate } from '../services/api';
 import { Expense } from '../types';
+import { PaginationBar } from '../components/PaginationBar';
 import { Search, PlusCircle, Edit, Trash2, Eye, Calendar, DollarSign, FileText, AlertCircle, RefreshCw, X } from 'lucide-react';
 
 export const Expenses: React.FC = () => {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+
+  // Pagination (server-side). Header totals cover ALL matching expenses, not just the visible page.
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalExpenseAmount, setTotalExpenseAmount] = useState(0);
 
   // Modals / Form State
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -26,16 +35,28 @@ export const Expenses: React.FC = () => {
   const [successMsg, setSuccessMsg] = useState('');
 
   useEffect(() => {
-    loadExpenses('', '', '');
+    loadExpenses('', '', '', 1);
   }, []);
 
-  const loadExpenses = async (searchVal = search, startVal = startDate, endVal = endDate) => {
+  const loadExpenses = async (
+    searchVal = search,
+    startVal = startDate,
+    endVal = endDate,
+    targetPage = page,
+    size = pageSize
+  ) => {
     try {
       setLoading(true);
-      const data = await fetchExpenses(searchVal, startVal, endVal);
-      setExpenses(data);
+      setLoadError(null);
+      const result = await fetchExpensesPage(searchVal, startVal, endVal, targetPage, size);
+      setExpenses(result.data);
+      setPage(result.page);
+      setTotal(result.total);
+      setTotalPages(result.totalPages);
+      setTotalExpenseAmount(result.totalAmount);
     } catch (err: any) {
       console.error('Failed to load expenses:', err);
+      setLoadError('Could not load expenses. The server may be waking up or unreachable. Please retry in a moment.');
     } finally {
       setLoading(false);
     }
@@ -43,14 +64,14 @@ export const Expenses: React.FC = () => {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    loadExpenses(search, startDate, endDate);
+    loadExpenses(search, startDate, endDate, 1);
   };
 
   const handleClearFilters = () => {
     setSearch('');
     setStartDate('');
     setEndDate('');
-    loadExpenses('', '', '');
+    loadExpenses('', '', '', 1);
   };
 
   const handleOpenAdd = async () => {
@@ -126,13 +147,11 @@ export const Expenses: React.FC = () => {
     try {
       await deleteExpense(id);
       setSuccessMsg('Expense deleted successfully!');
-      loadExpenses();
+      loadExpenses(search, startDate, endDate, expenses.length === 1 && page > 1 ? page - 1 : page);
     } catch (err) {
       alert('Failed to delete expense');
     }
   };
-
-  const totalExpenseAmount = expenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
 
   return (
     <div className="space-y-6">
@@ -244,7 +263,7 @@ export const Expenses: React.FC = () => {
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Total Entries</p>
             <h3 className="text-2xl font-extrabold text-indigo-600 mt-1">
-              {loading ? '...' : expenses.length}
+              {loading ? '...' : total}
             </h3>
           </div>
           <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
@@ -268,8 +287,21 @@ export const Expenses: React.FC = () => {
 
       {/* Expense List Table */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <PaginationBar
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          totalPages={totalPages}
+          loading={loading}
+          itemLabel="expenses"
+          onPageChange={(p) => loadExpenses(search, startDate, endDate, p)}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            loadExpenses(search, startDate, endDate, 1, size);
+          }}
+        />
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-slate-600">
+          <table className="responsive-table w-full text-left text-sm text-slate-600">
             <thead className="bg-slate-800 text-white font-bold uppercase text-xs">
               <tr>
                 <th className="px-6 py-3">Date</th>
@@ -283,6 +315,10 @@ export const Expenses: React.FC = () => {
                 <tr>
                   <td colSpan={4} className="px-6 py-8 text-center text-slate-400">Loading expenses...</td>
                 </tr>
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={4} className="px-6 py-8 text-center text-red-500">{loadError}</td>
+                </tr>
               ) : expenses.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="px-6 py-8 text-center text-slate-400">No expenses recorded yet.</td>
@@ -290,12 +326,12 @@ export const Expenses: React.FC = () => {
               ) : (
                 expenses.map((exp) => (
                   <tr key={exp.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-6 py-4">{exp.date}</td>
-                    <td className="px-6 py-4 max-w-md truncate">{exp.remarks || '-'}</td>
-                    <td className="px-6 py-4 text-right font-extrabold text-slate-950">
+                    <td data-label="Date" className="px-6 py-4">{exp.date}</td>
+                    <td data-label="Remarks" className="px-6 py-4 max-w-md truncate">{exp.remarks || '-'}</td>
+                    <td data-label="Amount" className="px-6 py-4 text-right font-extrabold text-slate-950">
                       ₹ {Number(exp.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                     </td>
-                    <td className="px-6 py-4 text-center">
+                    <td data-label="Actions" className="px-6 py-4 text-center">
                       <div className="flex items-center justify-center space-x-1">
                         <button
                           onClick={() => handleOpenDetails(exp)}
@@ -331,7 +367,7 @@ export const Expenses: React.FC = () => {
       {/* Add / Edit Expense Form Modal */}
       {isFormOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-y-auto max-h-[92dvh]">
             <div className="px-6 py-4 bg-slate-800 text-white flex items-center justify-between">
               <h3 className="font-bold text-base flex items-center gap-2">
                 <DollarSign className="w-5 h-5 text-indigo-400" />
@@ -419,7 +455,7 @@ export const Expenses: React.FC = () => {
       {/* Expense Details Modal */}
       {isDetailsOpen && selectedExpense && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-y-auto max-h-[92dvh]">
             <div className="px-6 py-4 bg-slate-800 text-white flex items-center justify-between">
               <h3 className="font-bold text-base">Expense Details</h3>
               <button onClick={() => setIsDetailsOpen(false)} className="text-slate-400 hover:text-white">
