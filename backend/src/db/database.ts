@@ -137,11 +137,84 @@ export const dbAll = async <T = any>(sql: string, params: any[] = []): Promise<T
   }
 };
 
+export interface BatchStatement {
+  sql: string;
+  args?: any[];
+}
+
+// Local SQLite has one shared connection, so transactions must not interleave between concurrent requests
+let localTransactionQueue: Promise<unknown> = Promise.resolve();
+
+// Runs several statements as ONE atomic transaction (all succeed or all roll back).
+// On Turso this is a single network round trip. Returns the rows produced by each statement
+// (only SELECT statements produce rows). Statements can reference each other with sub-selects,
+// so no per-statement round trip is needed to learn generated IDs.
+export const dbBatch = async (statements: BatchStatement[]): Promise<any[][]> => {
+  if (statements.length === 0) return [];
+
+  if (isTurso) {
+    try {
+      const results = await libsqlClient.batch(
+        statements.map((st) => ({ sql: st.sql, args: st.args || [] })),
+        'write'
+      );
+      return results.map((r: any) => r.rows as any[]);
+    } catch (err: any) {
+      logSqlError('Turso dbBatch', err);
+      throw err;
+    }
+  }
+
+  const run = async (): Promise<any[][]> => {
+    await dbRun('BEGIN IMMEDIATE');
+    try {
+      const out: any[][] = [];
+      for (const st of statements) {
+        if (/^\s*SELECT\b/i.test(st.sql)) out.push(await dbAll(st.sql, st.args || []));
+        else {
+          await dbRun(st.sql, st.args || []);
+          out.push([]);
+        }
+      }
+      await dbRun('COMMIT');
+      return out;
+    } catch (err) {
+      try {
+        await dbRun('ROLLBACK');
+      } catch {
+        /* nothing to roll back */
+      }
+      throw err;
+    }
+  };
+
+  const result = localTransactionQueue.then(run, run);
+  localTransactionQueue = result.catch(() => undefined);
+  return result;
+};
+
+// Runs many schema statements in a single network round trip on Turso (sequential locally)
+async function runDdl(statements: string[]): Promise<void> {
+  if (isTurso) {
+    try {
+      await libsqlClient.batch(statements.map((sql) => ({ sql, args: [] })), 'write');
+    } catch (err: any) {
+      logSqlError('Turso schema batch', err);
+      throw err;
+    }
+  } else {
+    for (const sql of statements) await dbRun(sql);
+  }
+}
+
 export async function initDatabase() {
   await dbRun('PRAGMA foreign_keys = ON;');
 
+  // Schema statements are collected and sent in ONE round trip (all are idempotent: IF NOT EXISTS)
+  const ddl: string[] = [];
+
   // Products Table
-  await dbRun(`
+  ddl.push(`
     CREATE TABLE IF NOT EXISTS products (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT UNIQUE NOT NULL,
@@ -153,7 +226,7 @@ export async function initDatabase() {
   `);
 
   // Customers Table
-  await dbRun(`
+  ddl.push(`
     CREATE TABLE IF NOT EXISTS customers (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       vehicle_number TEXT UNIQUE NOT NULL,
@@ -167,7 +240,7 @@ export async function initDatabase() {
   `);
 
   // Bills Table
-  await dbRun(`
+  ddl.push(`
     CREATE TABLE IF NOT EXISTS bills (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       bill_no INTEGER UNIQUE NOT NULL,
@@ -188,7 +261,7 @@ export async function initDatabase() {
   `);
 
   // Bill Items Table
-  await dbRun(`
+  ddl.push(`
     CREATE TABLE IF NOT EXISTS bill_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       bill_id INTEGER NOT NULL,
@@ -201,7 +274,7 @@ export async function initDatabase() {
   `);
 
   // Expenses Table
-  await dbRun(`
+  ddl.push(`
     CREATE TABLE IF NOT EXISTS expenses (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       remarks TEXT,
@@ -213,7 +286,7 @@ export async function initDatabase() {
   `);
 
   // Vehicle Models Table
-  await dbRun(`
+  ddl.push(`
     CREATE TABLE IF NOT EXISTS vehicle_models (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT UNIQUE NOT NULL,
@@ -223,7 +296,7 @@ export async function initDatabase() {
   `);
 
   // Model-Product Prices Table (Vehicle Model + Product Pricing Relationship)
-  await dbRun(`
+  ddl.push(`
     CREATE TABLE IF NOT EXISTS model_product_prices (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       vehicle_model_id INTEGER NOT NULL,
@@ -238,19 +311,27 @@ export async function initDatabase() {
   `);
 
   // Create Indexes for High Performance Querying
-  await dbRun('CREATE INDEX IF NOT EXISTS idx_bills_date ON bills(bill_date);');
-  await dbRun('CREATE INDEX IF NOT EXISTS idx_bills_vehicle ON bills(vehicle_number);');
-  await dbRun('CREATE INDEX IF NOT EXISTS idx_bills_bill_no ON bills(bill_no);');
-  await dbRun('CREATE INDEX IF NOT EXISTS idx_customers_vehicle ON customers(vehicle_number);');
-  await dbRun('CREATE INDEX IF NOT EXISTS idx_customers_mobile ON customers(mobile_number);');
-  await dbRun('CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);');
-  await dbRun('CREATE INDEX IF NOT EXISTS idx_vehicle_models_name ON vehicle_models(name);');
-  await dbRun('CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items(bill_id);');
-  await dbRun('CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);');
-  await dbRun('CREATE INDEX IF NOT EXISTS idx_model_product_prices_lookup ON model_product_prices(vehicle_model_id, product_id);');
+  ddl.push('CREATE INDEX IF NOT EXISTS idx_bills_date ON bills(bill_date);');
+  ddl.push('CREATE INDEX IF NOT EXISTS idx_bills_vehicle ON bills(vehicle_number);');
+  ddl.push('CREATE INDEX IF NOT EXISTS idx_bills_bill_no ON bills(bill_no);');
+  ddl.push('CREATE INDEX IF NOT EXISTS idx_customers_vehicle ON customers(vehicle_number);');
+  ddl.push('CREATE INDEX IF NOT EXISTS idx_customers_mobile ON customers(mobile_number);');
+  ddl.push('CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);');
+  ddl.push('CREATE INDEX IF NOT EXISTS idx_vehicle_models_name ON vehicle_models(name);');
+  ddl.push('CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items(bill_id);');
+  ddl.push('CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);');
+  ddl.push('CREATE INDEX IF NOT EXISTS idx_model_product_prices_lookup ON model_product_prices(vehicle_model_id, product_id);');
+
+  await runDdl(ddl);
+
+  // Existence checks are independent: run them concurrently
+  const [modelCount, productCount, customerCount] = await Promise.all([
+    dbGet<{ count: number }>('SELECT COUNT(*) as count FROM vehicle_models'),
+    dbGet<{ count: number }>('SELECT COUNT(*) as count FROM products'),
+    dbGet<{ count: number }>('SELECT COUNT(*) as count FROM customers')
+  ]);
 
   // Seed initial vehicle models if empty
-  const modelCount = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM vehicle_models');
   if (modelCount && modelCount.count === 0) {
     const sampleModels = [
       'HIMALAYAN',
@@ -275,7 +356,6 @@ export async function initDatabase() {
   }
 
   // Seed sample products & customers if empty
-  const productCount = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM products');
   if (productCount && productCount.count === 0) {
     console.log('Seeding initial products & sample bill data...');
 
@@ -305,7 +385,6 @@ export async function initDatabase() {
     }
   }
 
-  const customerCount = await dbGet<{ count: number }>('SELECT COUNT(*) as count FROM customers');
   if (customerCount && customerCount.count === 0) {
     const sampleCustomers = [
       {
