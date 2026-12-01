@@ -3,6 +3,9 @@ import { Navbar } from './components/Navbar';
 import { Login } from './pages/Login';
 import { Bill } from './types';
 import { InvoicePrintModal } from './components/InvoicePrintModal';
+import { ServerStatusBanner } from './components/ServerStatusBanner';
+import { warmUpServer } from './services/api';
+import { shouldWarmUp } from './services/serverStatus';
 
 // Lazy load page components for optimized bundle size & fast initial loads
 const Dashboard = lazy(() => import('./pages/Dashboard').then(m => ({ default: m.Dashboard })));
@@ -27,6 +30,23 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [editingBillId, setEditingBillId] = useState<number | null>(null);
   const [viewingBill, setViewingBill] = useState<Bill | null>(null);
+
+  // Wake the backend as early as possible (even on the login screen), and again whenever the app
+  // comes back to the foreground after being idle, so the cold start overlaps with the user's own actions.
+  useEffect(() => {
+    warmUpServer();
+    const wakeIfIdle = () => {
+      if (document.visibilityState === 'visible' && shouldWarmUp()) warmUpServer();
+    };
+    document.addEventListener('visibilitychange', wakeIfIdle);
+    window.addEventListener('focus', wakeIfIdle);
+    window.addEventListener('online', wakeIfIdle);
+    return () => {
+      document.removeEventListener('visibilitychange', wakeIfIdle);
+      window.removeEventListener('focus', wakeIfIdle);
+      window.removeEventListener('online', wakeIfIdle);
+    };
+  }, []);
 
   useEffect(() => {
     const handleUnauthorized = () => {
@@ -67,11 +87,16 @@ export const App: React.FC = () => {
 
   // If user is not authenticated, show secure Login Screen ONLY
   if (!isAuthenticated) {
-    return <Login onLoginSuccess={handleLoginSuccess} />;
+    return (
+      <>
+        <Login onLoginSuccess={handleLoginSuccess} />
+        <ServerStatusBanner />
+      </>
+    );
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col font-sans text-slate-900 w-full max-w-full overflow-x-hidden">
+    <div className="min-h-dvh bg-slate-100 flex flex-col font-sans text-slate-900 w-full max-w-full overflow-x-hidden">
       
       {/* Top Navbar */}
       <Navbar
@@ -140,6 +165,7 @@ export const App: React.FC = () => {
         </div>
       </footer>
 
+      <ServerStatusBanner />
     </div>
   );
 };
