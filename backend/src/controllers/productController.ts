@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { dbAll, dbGet, dbRun } from '../db/database';
+import { readPageRequest, runPaged } from '../utils/pagination';
 
 export const getProducts = async (req: Request, res: Response) => {
   try {
@@ -49,6 +50,12 @@ export const getProducts = async (req: Request, res: Response) => {
         params.push(`%${search}%`);
       }
       sql += ' ORDER BY name ASC';
+    }
+
+    const pageReq = readPageRequest(req.query);
+    if (pageReq) {
+      const { rows, info } = await runPaged(sql, params, pageReq);
+      return res.json({ success: true, data: rows, model_id: targetModelId, pagination: info });
     }
 
     const products = await dbAll(sql, params);

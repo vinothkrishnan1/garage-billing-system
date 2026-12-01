@@ -44,6 +44,10 @@ export class ExpenseService {
     return this.expenseRepo.findAll(filters);
   }
 
+  async getExpensesPage(filters: { search?: string; startDate?: string; endDate?: string }, page: number, pageSize: number) {
+    return this.expenseRepo.findPage(filters, page, pageSize);
+  }
+
   async getTodayExpenses(dateStr: string): Promise<number> {
     return this.expenseRepo.getTodayTotal(dateStr);
   }

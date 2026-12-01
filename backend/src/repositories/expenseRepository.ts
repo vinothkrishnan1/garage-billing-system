@@ -15,6 +15,11 @@ export interface IExpenseRepository {
   delete(id: number): Promise<boolean>;
   findById(id: number): Promise<Expense | null>;
   findAll(filters: { search?: string; startDate?: string; endDate?: string }): Promise<Expense[]>;
+  findPage(
+    filters: { search?: string; startDate?: string; endDate?: string },
+    page: number,
+    pageSize: number
+  ): Promise<{ rows: Expense[]; total: number; totalAmount: number }>;
   getTodayTotal(dateStr: string): Promise<number>;
   getDateRangeSummary(startDate: string, endDate: string): Promise<{ totalAmount: number; count: number }>;
 }
@@ -70,29 +75,46 @@ export class SqliteExpenseRepository implements IExpenseRepository {
     return row || null;
   }
 
-  async findAll(filters: { search?: string; startDate?: string; endDate?: string }): Promise<Expense[]> {
-    let sql = 'SELECT * FROM expenses WHERE 1=1';
+  private buildFilter(filters: { search?: string; startDate?: string; endDate?: string }): { where: string; params: any[] } {
+    let where = ' WHERE 1=1';
     const params: any[] = [];
 
     if (filters.search) {
-      sql += ' AND (remarks LIKE ? OR CAST(amount AS TEXT) LIKE ?)';
+      where += ' AND (remarks LIKE ? OR CAST(amount AS TEXT) LIKE ?)';
       const term = `%${filters.search}%`;
       params.push(term, term);
     }
 
     if (filters.startDate) {
-      sql += ' AND date >= ?';
+      where += ' AND date >= ?';
       params.push(filters.startDate);
     }
 
     if (filters.endDate) {
-      sql += ' AND date <= ?';
+      where += ' AND date <= ?';
       params.push(filters.endDate);
     }
 
-    sql += ' ORDER BY date DESC, id DESC';
+    return { where, params };
+  }
 
-    return await dbAll<Expense>(sql, params);
+  async findAll(filters: { search?: string; startDate?: string; endDate?: string }): Promise<Expense[]> {
+    const { where, params } = this.buildFilter(filters);
+    return await dbAll<Expense>(`SELECT * FROM expenses${where} ORDER BY date DESC, id DESC`, params);
+  }
+
+  // One page of rows plus the count and sum for the WHOLE filtered set (the page header shows these totals)
+  async findPage(
+    filters: { search?: string; startDate?: string; endDate?: string },
+    page: number,
+    pageSize: number
+  ): Promise<{ rows: Expense[]; total: number; totalAmount: number }> {
+    const { where, params } = this.buildFilter(filters);
+    const [rows, agg] = await Promise.all([
+      dbAll<Expense>(`SELECT * FROM expenses${where} ORDER BY date DESC, id DESC LIMIT ? OFFSET ?`, [...params, pageSize, (page - 1) * pageSize]),
+      dbGet<{ total: number; totalAmount: number | null }>(`SELECT COUNT(*) as total, COALESCE(SUM(amount), 0) as totalAmount FROM expenses${where}`, params)
+    ]);
+    return { rows, total: agg ? Number(agg.total) : 0, totalAmount: agg ? Number(agg.totalAmount || 0) : 0 };
   }
 
   async getTodayTotal(dateStr: string): Promise<number> {

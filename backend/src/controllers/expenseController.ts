@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { SqliteExpenseRepository } from '../repositories/expenseRepository';
 import { ExpenseService } from '../services/expenseService';
+import { readPageRequest, buildPageInfo } from '../utils/pagination';
 
 const expenseRepo = new SqliteExpenseRepository();
 export const expenseService = new ExpenseService(expenseRepo);
@@ -10,6 +11,12 @@ export const getExpenses = async (req: Request, res: Response) => {
     const search = (req.query.search as string) || '';
     const startDate = (req.query.startDate as string) || '';
     const endDate = (req.query.endDate as string) || '';
+
+    const pageReq = readPageRequest(req.query);
+    if (pageReq) {
+      const { rows, total, totalAmount } = await expenseService.getExpensesPage({ search, startDate, endDate }, pageReq.page, pageReq.pageSize);
+      return res.json({ success: true, data: rows, pagination: buildPageInfo(pageReq, total), summary: { totalAmount } });
+    }
 
     const expenses = await expenseService.getExpenses({ search, startDate, endDate });
     res.json({ success: true, data: expenses });
