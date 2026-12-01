@@ -1,12 +1,28 @@
-import React, { useState, useEffect } from 'react';
-import { fetchProducts, createProduct, updateProduct, deleteProduct, fetchProductModelPrices, updateModelProductPrice } from '../services/api';
+import React, { useState } from 'react';
+import { fetchProductsPage, createProduct, updateProduct, deleteProduct, fetchProductModelPrices, updateModelProductPrice } from '../services/api';
+import { PaginationBar } from '../components/PaginationBar';
+import { usePagedList } from '../hooks/usePagedList';
 import { Product, ModelProductPrice } from '../types';
 import { Plus, Search, Edit, Trash2, Package, X, AlertCircle, Tag, Check } from 'lucide-react';
 
 export const ProductMaster: React.FC = () => {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
+  const {
+    items: products,
+    loading,
+    loadError,
+    search,
+    setSearch,
+    page,
+    pageSize,
+    total,
+    totalPages,
+    goToPage,
+    changePageSize,
+    reload
+  } = usePagedList<Product>(
+    ({ search, page, pageSize }) => fetchProductsPage(search, page, pageSize),
+    'Could not load products. The server may be waking up or unreachable. Please retry in a moment.'
+  );
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -24,25 +40,8 @@ export const ProductMaster: React.FC = () => {
   const [modelPriceEditMap, setModelPriceEditMap] = useState<{ [key: number]: number }>({});
   const [savedModelPriceId, setSavedModelPriceId] = useState<number | null>(null);
 
-  useEffect(() => {
-    loadProducts();
-  }, []);
-
-  const loadProducts = async () => {
-    try {
-      setLoading(true);
-      const data = await fetchProducts(search);
-      setProducts(data);
-    } catch (err) {
-      console.error('Error fetching products:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSearch(e.target.value);
-    fetchProducts(e.target.value).then(setProducts);
   };
 
   const handleOpenAddModal = () => {
@@ -121,7 +120,7 @@ export const ProductMaster: React.FC = () => {
       }
 
       setIsModalOpen(false);
-      loadProducts();
+      reload();
     } catch (err: any) {
       setErrorMsg(err.response?.data?.message || 'Failed to save product');
     }
@@ -130,8 +129,8 @@ export const ProductMaster: React.FC = () => {
   const handleDelete = async (id: number) => {
     try {
       await deleteProduct(id);
-      setProducts((prev) => prev.filter((p) => p.id !== id));
       setDeleteConfirmId(null);
+      await reload(products.length === 1);
     } catch (err) {
       alert('Failed to delete product');
     }
@@ -175,14 +174,24 @@ export const ProductMaster: React.FC = () => {
         </div>
 
         <span className="text-xs font-semibold text-slate-500">
-          Total Products: {products.length}
+          Total Products: {total}
         </span>
       </div>
 
       {/* Products Table */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <PaginationBar
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          totalPages={totalPages}
+          loading={loading}
+          itemLabel="products"
+          onPageChange={goToPage}
+          onPageSizeChange={changePageSize}
+        />
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-slate-600">
+          <table className="responsive-table w-full text-left text-sm text-slate-600">
             <thead className="bg-slate-800 text-white font-bold uppercase text-xs">
               <tr>
                 <th className="px-6 py-3">S.No</th>
@@ -197,6 +206,10 @@ export const ProductMaster: React.FC = () => {
                 <tr>
                   <td colSpan={5} className="px-6 py-8 text-center text-slate-400">Loading products master...</td>
                 </tr>
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={5} className="px-6 py-8 text-center text-red-500">{loadError}</td>
+                </tr>
               ) : products.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-6 py-8 text-center text-slate-400">No products found.</td>
@@ -204,17 +217,17 @@ export const ProductMaster: React.FC = () => {
               ) : (
                 products.map((prod, idx) => (
                   <tr key={prod.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-6 py-4 font-bold text-slate-400">{idx + 1}</td>
-                    <td className="px-6 py-4 font-bold text-slate-900 uppercase">{prod.name}</td>
-                    <td className="px-6 py-4 text-center">
+                    <td data-label="S.No" className="px-6 py-4 font-bold text-slate-400">{(page - 1) * pageSize + idx + 1}</td>
+                    <td data-label="Product Name" className="px-6 py-4 font-bold text-slate-900 uppercase">{prod.name}</td>
+                    <td data-label="Stock Qty" className="px-6 py-4 text-center">
                       <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-800 border border-slate-200">
                         {prod.stock_qty}
                       </span>
                     </td>
-                    <td className="px-6 py-4 text-right font-extrabold text-indigo-950">
+                    <td data-label="Selling Price (₹)" className="px-6 py-4 text-right font-extrabold text-indigo-950">
                       ₹ {prod.selling_price.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                     </td>
-                    <td className="px-6 py-4 text-center">
+                    <td data-label="Actions" className="px-6 py-4 text-center">
                       <div className="flex items-center justify-center space-x-2">
                         <button
                           onClick={() => handleOpenModelPrices(prod)}

@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { fetchBills, deleteBill, fetchBillById, markPaymentPaidApi } from '../services/api';
+import { fetchBillsPage, deleteBill, fetchBillById, markPaymentPaidApi } from '../services/api';
 import { Bill } from '../types';
 import { InvoicePrintModal } from '../components/InvoicePrintModal';
 import { Search, Edit, Trash2, Printer, RefreshCw, CheckCircle, AlertCircle } from 'lucide-react';
+import { PaginationBar } from '../components/PaginationBar';
 import { formatBillNo } from '../utils/format';
 
 interface BillHistoryProps {
@@ -12,6 +13,13 @@ interface BillHistoryProps {
 export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
   const [bills, setBills] = useState<Bill[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Pagination (server-side)
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -28,13 +36,27 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
     loadBills();
   }, []);
 
-  const loadBills = async () => {
+  const loadBills = async (
+    targetPage: number = page,
+    overrides?: { search?: string; startDate?: string; endDate?: string; pageSize?: number }
+  ) => {
     try {
       setLoading(true);
-      const data = await fetchBills(search, startDate, endDate);
-      setBills(data);
+      setLoadError(null);
+      const result = await fetchBillsPage(
+        overrides?.search ?? search,
+        overrides?.startDate ?? startDate,
+        overrides?.endDate ?? endDate,
+        targetPage,
+        overrides?.pageSize ?? pageSize
+      );
+      setBills(result.data);
+      setPage(result.page);
+      setTotal(result.total);
+      setTotalPages(result.totalPages);
     } catch (err) {
       console.error('Error fetching bills history:', err);
+      setLoadError('Could not load bills. The server may be waking up or unreachable. Press Refresh to retry.');
     } finally {
       setLoading(false);
     }
@@ -42,14 +64,19 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    loadBills();
+    loadBills(1);
   };
 
   const handleResetFilters = () => {
     setSearch('');
     setStartDate('');
     setEndDate('');
-    fetchBills('', '', '').then(setBills);
+    loadBills(1, { search: '', startDate: '', endDate: '' });
+  };
+
+  const handlePageSizeChange = (size: number) => {
+    setPageSize(size);
+    loadBills(1, { pageSize: size });
   };
 
   const handleOpenPrintModal = async (id: number) => {
@@ -64,8 +91,9 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
   const handleDelete = async (id: number) => {
     try {
       await deleteBill(id);
-      setBills((prev) => prev.filter((b) => b.id !== id));
       setDeleteConfirmId(null);
+      // Reload the current page (step back a page if the last row on it was deleted)
+      await loadBills(bills.length === 1 && page > 1 ? page - 1 : page);
     } catch (err) {
       alert('Failed to delete bill');
     }
@@ -77,7 +105,7 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
       setMarkingPaid(true);
       await markPaymentPaidApi(markPaidConfirmBill.id);
       setMarkPaidConfirmBill(null);
-      await loadBills();
+      await loadBills(page);
     } catch (err: any) {
       alert(err.response?.data?.message || 'Failed to mark payment as received');
     } finally {
@@ -98,7 +126,7 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
         </div>
 
         <button
-          onClick={loadBills}
+          onClick={() => loadBills(page)}
           className="flex items-center justify-center space-x-1.5 px-3 py-2 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors w-full sm:w-auto"
         >
           <RefreshCw className="w-3.5 h-3.5" />
@@ -167,8 +195,18 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
 
       {/* History Table */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <PaginationBar
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          totalPages={totalPages}
+          loading={loading}
+          itemLabel="bills"
+          onPageChange={(p) => loadBills(p)}
+          onPageSizeChange={handlePageSizeChange}
+        />
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-slate-600">
+          <table className="responsive-table w-full text-left text-sm text-slate-600">
             <thead className="bg-slate-800 text-white font-bold uppercase text-xs">
               <tr>
                 <th className="px-5 py-3">Bill No</th>
@@ -186,6 +224,10 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
                 <tr>
                   <td colSpan={8} className="px-6 py-8 text-center text-slate-400">Loading bills history...</td>
                 </tr>
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={8} className="px-6 py-8 text-center text-red-500">{loadError}</td>
+                </tr>
               ) : bills.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-6 py-8 text-center text-slate-400">No invoices match your search criteria.</td>
@@ -196,17 +238,17 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
 
                   return (
                     <tr key={bill.id} className="hover:bg-slate-50 transition-colors">
-                      <td className="px-5 py-4 font-bold text-indigo-900">#{formatBillNo(bill.bill_no)}</td>
-                      <td className="px-5 py-4 text-xs">{bill.bill_date}</td>
-                      <td className="px-5 py-4 font-bold text-slate-900 uppercase">{bill.vehicle_number}</td>
-                      <td className="px-5 py-4 uppercase text-xs">{bill.vehicle_model || '-'}</td>
-                      <td className="px-5 py-4 uppercase">{bill.customer_name}</td>
-                      <td className="px-5 py-4 text-right font-extrabold text-slate-900">
+                      <td data-label="Bill No" className="px-5 py-4 font-bold text-indigo-900">#{formatBillNo(bill.bill_no)}</td>
+                      <td data-label="Date" className="px-5 py-4 text-xs">{bill.bill_date}</td>
+                      <td data-label="Vehicle No" className="px-5 py-4 font-bold text-slate-900 uppercase">{bill.vehicle_number}</td>
+                      <td data-label="Model" className="px-5 py-4 uppercase text-xs">{bill.vehicle_model || '-'}</td>
+                      <td data-label="Customer Name" className="px-5 py-4 uppercase">{bill.customer_name}</td>
+                      <td data-label="Bill Amount" className="px-5 py-4 text-right font-extrabold text-slate-900">
                         ₹ {bill.total_amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </td>
 
                       {/* Payment Status Badge */}
-                      <td className="px-5 py-4 text-center">
+                      <td data-label="Payment Status" className="px-5 py-4 text-center">
                         {isPaid ? (
                           <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
                             <CheckCircle className="w-3.5 h-3.5 mr-1 text-emerald-600" />
@@ -221,7 +263,7 @@ export const BillHistory: React.FC<BillHistoryProps> = ({ onEditBill }) => {
                       </td>
 
                       {/* Row Actions */}
-                      <td className="px-5 py-4 text-center">
+                      <td data-label="Actions" className="px-5 py-4 text-center">
                         <div className="flex items-center justify-center space-x-1.5">
 
                           {/* Mark Payment Received Button for Due Bills */}

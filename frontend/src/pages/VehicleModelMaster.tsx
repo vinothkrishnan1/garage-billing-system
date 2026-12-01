@@ -1,12 +1,28 @@
-import React, { useState, useEffect } from 'react';
-import { fetchVehicleModels, createVehicleModel, updateVehicleModel, deleteVehicleModel, fetchVehicleModelProducts, bulkUpdateVehicleModelProducts } from '../services/api';
+import React, { useState } from 'react';
+import { fetchVehicleModelsPage, createVehicleModel, updateVehicleModel, deleteVehicleModel, fetchVehicleModelProducts, bulkUpdateVehicleModelProducts } from '../services/api';
+import { PaginationBar } from '../components/PaginationBar';
+import { usePagedList } from '../hooks/usePagedList';
 import { VehicleModel } from '../types';
 import { Plus, Search, Edit, Trash2, Car, X, AlertCircle, Tag, Check, Save } from 'lucide-react';
 
 export const VehicleModelMaster: React.FC = () => {
-  const [vehicleModels, setVehicleModels] = useState<VehicleModel[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
+  const {
+    items: vehicleModels,
+    loading,
+    loadError,
+    search,
+    setSearch,
+    page,
+    pageSize,
+    total,
+    totalPages,
+    goToPage,
+    changePageSize,
+    reload
+  } = usePagedList<VehicleModel>(
+    ({ search, page, pageSize }) => fetchVehicleModelsPage(search, page, pageSize),
+    'Could not load vehicle models. The server may be waking up or unreachable. Please retry in a moment.'
+  );
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -22,26 +38,8 @@ export const VehicleModelMaster: React.FC = () => {
   const [priceMap, setPriceMap] = useState<{ [key: number]: number }>({});
   const [pricingSuccessMsg, setPricingSuccessMsg] = useState('');
 
-  useEffect(() => {
-    loadVehicleModels();
-  }, []);
-
-  const loadVehicleModels = async () => {
-    try {
-      setLoading(true);
-      const data = await fetchVehicleModels(search);
-      setVehicleModels(data);
-    } catch (err) {
-      console.error('Error fetching vehicle models:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const query = e.target.value;
-    setSearch(query);
-    fetchVehicleModels(query).then(setVehicleModels);
+    setSearch(e.target.value);
   };
 
   const handleOpenAddModal = () => {
@@ -116,7 +114,7 @@ export const VehicleModelMaster: React.FC = () => {
       }
 
       setIsModalOpen(false);
-      loadVehicleModels();
+      reload();
     } catch (err: any) {
       setErrorMsg(err.response?.data?.message || 'Failed to save vehicle model');
     }
@@ -125,8 +123,8 @@ export const VehicleModelMaster: React.FC = () => {
   const handleDelete = async (id: number) => {
     try {
       await deleteVehicleModel(id);
-      setVehicleModels((prev) => prev.filter((m) => m.id !== id));
       setDeleteConfirmId(null);
+      await reload(vehicleModels.length === 1);
     } catch (err) {
       alert('Failed to delete vehicle model');
     }
@@ -170,14 +168,24 @@ export const VehicleModelMaster: React.FC = () => {
         </div>
 
         <span className="text-xs font-semibold text-slate-500">
-          Total Vehicle Models: {vehicleModels.length}
+          Total Vehicle Models: {total}
         </span>
       </div>
 
       {/* Vehicle Models Table */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <PaginationBar
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          totalPages={totalPages}
+          loading={loading}
+          itemLabel="vehicle models"
+          onPageChange={goToPage}
+          onPageSizeChange={changePageSize}
+        />
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-slate-600">
+          <table className="responsive-table w-full text-left text-sm text-slate-600">
             <thead className="bg-slate-800 text-white font-bold uppercase text-xs">
               <tr>
                 <th className="px-6 py-3">S.No</th>
@@ -190,6 +198,10 @@ export const VehicleModelMaster: React.FC = () => {
                 <tr>
                   <td colSpan={3} className="px-6 py-8 text-center text-slate-400">Loading vehicle models...</td>
                 </tr>
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={3} className="px-6 py-8 text-center text-red-500">{loadError}</td>
+                </tr>
               ) : vehicleModels.length === 0 ? (
                 <tr>
                   <td colSpan={3} className="px-6 py-8 text-center text-slate-400">No vehicle models found.</td>
@@ -197,9 +209,9 @@ export const VehicleModelMaster: React.FC = () => {
               ) : (
                 vehicleModels.map((model, idx) => (
                   <tr key={model.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-6 py-4 font-bold text-slate-400 w-24">{idx + 1}</td>
-                    <td className="px-6 py-4 font-bold text-slate-900 uppercase">{model.name}</td>
-                    <td className="px-6 py-4 text-center">
+                    <td data-label="S.No" className="px-6 py-4 font-bold text-slate-400 w-24">{(page - 1) * pageSize + idx + 1}</td>
+                    <td data-label="Vehicle Model Name" className="px-6 py-4 font-bold text-slate-900 uppercase">{model.name}</td>
+                    <td data-label="Actions" className="px-6 py-4 text-center">
                       <div className="flex items-center justify-center space-x-2">
                         <button
                           onClick={() => handleOpenPricingModal(model)}
@@ -269,7 +281,7 @@ export const VehicleModelMaster: React.FC = () => {
                 <div className="text-center py-8 text-slate-400 text-sm">No products available in master catalog.</div>
               ) : (
                 <div className="border border-slate-200 rounded-xl overflow-hidden">
-                  <table className="w-full text-left text-sm text-slate-600">
+                  <table className="responsive-table w-full text-left text-sm text-slate-600">
                     <thead className="bg-slate-100 text-slate-800 font-bold uppercase text-[11px]">
                       <tr>
                         <th className="px-4 py-2">Product Name</th>
@@ -280,7 +292,7 @@ export const VehicleModelMaster: React.FC = () => {
                     <tbody className="divide-y divide-slate-100 font-medium">
                       {modelProductsList.map((item) => (
                         <tr key={item.product_id} className="hover:bg-slate-50">
-                          <td className="px-4 py-2.5 font-bold text-slate-900 uppercase">
+                          <td data-label="Product Name" className="px-4 py-2.5 font-bold text-slate-900 uppercase">
                             {item.product_name}
                             {item.is_custom_price && (
                               <span className="ml-2 inline-block px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-indigo-100 text-indigo-700">
@@ -288,10 +300,10 @@ export const VehicleModelMaster: React.FC = () => {
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-2.5 text-right text-xs text-slate-400 font-semibold">
+                          <td data-label="Global Default" className="px-4 py-2.5 text-right text-xs text-slate-400 font-semibold">
                             ₹ {item.global_default_price}
                           </td>
-                          <td className="px-4 py-2.5 text-right w-40">
+                          <td data-label="Model Price (₹)" className="px-4 py-2.5 text-right w-40">
                             <div className="relative">
                               <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
                               <input

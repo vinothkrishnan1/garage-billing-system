@@ -1,4 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { PaginationBar } from '../components/PaginationBar';
+import { useClientPagination } from '../hooks/useClientPagination';
 import {
   fetchReportAnalytics,
   fetchProductWeeklyPerformance,
@@ -80,6 +82,7 @@ export const Reports: React.FC = () => {
 
   // Main Report Data State
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [reportData, setReportData] = useState<ReportAnalyticsData | null>(null);
 
   // Day drill-down modal/drawer state
@@ -114,8 +117,14 @@ export const Reports: React.FC = () => {
     loadMasterOptions();
   }, []);
 
+  // Debounced + stale-safe: typing in the customer filter used to fire one request per keystroke,
+  // and a slow earlier response could overwrite a newer one.
+  const analyticsRequestId = useRef(0);
   useEffect(() => {
-    loadAnalytics();
+    const timer = setTimeout(() => {
+      loadAnalytics();
+    }, 350);
+    return () => clearTimeout(timer);
   }, [startDate, endDate, selectedProductFilter, selectedCustomerFilter, selectedVehicleModelFilter, selectedPaymentStatusFilter]);
 
   const loadMasterOptions = async () => {
@@ -133,8 +142,10 @@ export const Reports: React.FC = () => {
   };
 
   const loadAnalytics = async () => {
+    const requestId = ++analyticsRequestId.current;
     try {
       setLoading(true);
+      setLoadError(null);
       const data = await fetchReportAnalytics({
         startDate,
         endDate,
@@ -143,11 +154,15 @@ export const Reports: React.FC = () => {
         vehicleModel: selectedVehicleModelFilter,
         paymentStatus: selectedPaymentStatusFilter
       });
+      if (requestId !== analyticsRequestId.current) return; // a newer request superseded this one
       setReportData(data);
     } catch (err) {
       console.error('Error loading report analytics:', err);
+      if (requestId === analyticsRequestId.current) {
+        setLoadError('Could not load the report. The server may be waking up or unreachable. Please retry in a moment.');
+      }
     } finally {
-      setLoading(false);
+      if (requestId === analyticsRequestId.current) setLoading(false);
     }
   };
 
@@ -267,6 +282,11 @@ export const Reports: React.FC = () => {
     return copy;
   };
 
+  // Client-side pagination for the report tables (data is already loaded; avoids rendering hundreds of rows)
+  const dailyPager = useClientPagination(reportData?.dailyTrend ?? [], [reportData]);
+  const productPager = useClientPagination(getSortedProducts(), [reportData, productSortBy]);
+  const customerPager = useClientPagination(getSortedCustomers(), [reportData, customerSortBy]);
+
   return (
     <div className="space-y-6">
 
@@ -328,7 +348,7 @@ export const Reports: React.FC = () => {
                 setStartDate(e.target.value);
                 setPreset('custom');
               }}
-              className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-indigo-500"
+              className="flex-1 min-w-0 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-indigo-500"
             />
             <span className="text-slate-400 text-xs font-bold">to</span>
             <input
@@ -338,7 +358,7 @@ export const Reports: React.FC = () => {
                 setEndDate(e.target.value);
                 setPreset('custom');
               }}
-              className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-indigo-500"
+              className="flex-1 min-w-0 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-indigo-500"
             />
           </div>
         </div>
@@ -499,6 +519,8 @@ export const Reports: React.FC = () => {
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
           <div className="text-xs text-slate-500 font-bold">Generating report analytics...</div>
         </div>
+      ) : loadError ? (
+        <div className="bg-red-50 border border-red-200 text-red-600 text-sm font-medium rounded-xl px-4 py-3">{loadError}</div>
       ) : reportData && (
         <>
           {/* TAB 1: OVERVIEW */}
@@ -558,8 +580,19 @@ export const Reports: React.FC = () => {
                 </span>
               </div>
 
+                <PaginationBar
+                  className="rounded-xl border"
+                  page={dailyPager.page}
+                  pageSize={dailyPager.pageSize}
+                  total={dailyPager.total}
+                  totalPages={dailyPager.totalPages}
+                  itemLabel="days"
+                  onPageChange={dailyPager.goToPage}
+                  onPageSizeChange={dailyPager.changePageSize}
+                />
+
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm text-slate-600">
+                <table className="responsive-table w-full text-left text-sm text-slate-600">
                   <thead className="bg-slate-800 text-white font-bold uppercase text-xs">
                     <tr>
                       <th className="px-5 py-3">Date</th>
@@ -578,24 +611,24 @@ export const Reports: React.FC = () => {
                         </td>
                       </tr>
                     ) : (
-                      reportData.dailyTrend.map((day) => (
+                      dailyPager.pageItems.map((day) => (
                         <tr key={day.date} className="hover:bg-slate-50 transition-colors">
-                          <td className="px-5 py-4 font-bold text-slate-900">{day.date}</td>
-                          <td className="px-5 py-4 text-center">
+                          <td data-label="Date" className="px-5 py-4 font-bold text-slate-900">{day.date}</td>
+                          <td data-label="Bills Generated" className="px-5 py-4 text-center">
                             <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
                               {day.billsCount} bills
                             </span>
                           </td>
-                          <td className="px-5 py-4 text-right font-extrabold text-slate-900">
+                          <td data-label="Billed Amount" className="px-5 py-4 text-right font-extrabold text-slate-900">
                             ₹{day.totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </td>
-                          <td className="px-5 py-4 text-right font-extrabold text-emerald-700">
+                          <td data-label="Amount Received" className="px-5 py-4 text-right font-extrabold text-emerald-700">
                             ₹{day.receivedAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </td>
-                          <td className="px-5 py-4 text-right font-extrabold text-rose-600">
+                          <td data-label="Pending Amount" className="px-5 py-4 text-right font-extrabold text-rose-600">
                             ₹{day.pendingAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </td>
-                          <td className="px-5 py-4 text-center">
+                          <td data-label="Actions" className="px-5 py-4 text-center">
                             <button
                               onClick={() => setSelectedDayForDrilldown(day.date)}
                               className="px-3 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-bold transition-colors inline-flex items-center space-x-1"
@@ -643,8 +676,19 @@ export const Reports: React.FC = () => {
                   </div>
                 </div>
 
+                <PaginationBar
+                  className="rounded-xl border"
+                  page={productPager.page}
+                  pageSize={productPager.pageSize}
+                  total={productPager.total}
+                  totalPages={productPager.totalPages}
+                  itemLabel="products"
+                  onPageChange={productPager.goToPage}
+                  onPageSizeChange={productPager.changePageSize}
+                />
+
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-sm text-slate-600">
+                  <table className="responsive-table w-full text-left text-sm text-slate-600">
                     <thead className="bg-slate-800 text-white font-bold uppercase text-xs">
                       <tr>
                         <th className="px-5 py-3">S.No</th>
@@ -661,12 +705,12 @@ export const Reports: React.FC = () => {
                           </td>
                         </tr>
                       ) : (
-                        getSortedProducts().map((prod, idx) => (
+                        productPager.pageItems.map((prod, idx) => (
                           <tr key={prod.productName} className="hover:bg-slate-50 transition-colors">
-                            <td className="px-5 py-4 font-bold text-slate-400">{idx + 1}</td>
-                            <td className="px-5 py-4 font-bold text-slate-900 uppercase">{prod.productName}</td>
-                            <td className="px-5 py-4 text-center font-bold text-slate-700">{prod.qtySold}</td>
-                            <td className="px-5 py-4 text-right font-extrabold text-slate-900">
+                            <td data-label="S.No" className="px-5 py-4 font-bold text-slate-400">{productPager.offset + idx + 1}</td>
+                            <td data-label="Product Name" className="px-5 py-4 font-bold text-slate-900 uppercase">{prod.productName}</td>
+                            <td data-label="Quantity Sold" className="px-5 py-4 text-center font-bold text-slate-700">{prod.qtySold}</td>
+                            <td data-label="Billing Amount" className="px-5 py-4 text-right font-extrabold text-slate-900">
                               ₹{prod.billedAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                             </td>
                           </tr>
@@ -700,7 +744,7 @@ export const Reports: React.FC = () => {
                   </div>
 
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs text-slate-600">
+                    <table className="responsive-table w-full text-left text-xs text-slate-600">
                       <thead className="bg-slate-100 text-slate-700 font-bold uppercase">
                         <tr>
                           <th className="px-3 py-2">Day</th>
@@ -714,10 +758,10 @@ export const Reports: React.FC = () => {
                           <tr><td colSpan={4} className="py-4 text-center text-slate-400">Loading weekly data...</td></tr>
                         ) : weeklyData.map((d) => (
                           <tr key={d.dayName} className="hover:bg-slate-50">
-                            <td className="px-3 py-2.5 font-bold text-slate-800">{d.dayName} <span className="text-[10px] text-slate-400">({d.date})</span></td>
-                            <td className="px-3 py-2.5 text-center font-bold">{d.billsCount}</td>
-                            <td className="px-3 py-2.5 text-center font-bold text-indigo-600">{d.qtySold}</td>
-                            <td className="px-3 py-2.5 text-right font-bold text-slate-900">₹{d.billedAmount.toLocaleString('en-IN')}</td>
+                            <td data-label="Day" className="px-3 py-2.5 font-bold text-slate-800">{d.dayName} <span className="text-[10px] text-slate-400">({d.date})</span></td>
+                            <td data-label="Bills" className="px-3 py-2.5 text-center font-bold">{d.billsCount}</td>
+                            <td data-label="Qty" className="px-3 py-2.5 text-center font-bold text-indigo-600">{d.qtySold}</td>
+                            <td data-label="Billed" className="px-3 py-2.5 text-right font-bold text-slate-900">₹{d.billedAmount.toLocaleString('en-IN')}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -810,8 +854,19 @@ export const Reports: React.FC = () => {
                 </div>
               </div>
 
+                <PaginationBar
+                  className="rounded-xl border"
+                  page={customerPager.page}
+                  pageSize={customerPager.pageSize}
+                  total={customerPager.total}
+                  totalPages={customerPager.totalPages}
+                  itemLabel="customers"
+                  onPageChange={customerPager.goToPage}
+                  onPageSizeChange={customerPager.changePageSize}
+                />
+
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm text-slate-600">
+                <table className="responsive-table w-full text-left text-sm text-slate-600">
                   <thead className="bg-slate-800 text-white font-bold uppercase text-xs">
                     <tr>
                       <th className="px-5 py-3">S.No</th>
@@ -834,28 +889,28 @@ export const Reports: React.FC = () => {
                         </td>
                       </tr>
                     ) : (
-                      getSortedCustomers().map((cust, idx) => (
+                      customerPager.pageItems.map((cust, idx) => (
                         <tr key={cust.vehicleNumber || idx} className="hover:bg-slate-50 transition-colors">
-                          <td className="px-5 py-4 font-bold text-slate-400">{idx + 1}</td>
-                          <td className="px-5 py-4 font-bold text-slate-900 uppercase">{cust.customerName}</td>
-                          <td className="px-5 py-4 font-bold text-indigo-700 uppercase">{cust.vehicleNumber}</td>
-                          <td className="px-5 py-4 text-slate-700 uppercase">{cust.vehicleModel}</td>
-                          <td className="px-5 py-4 text-center">
+                          <td data-label="S.No" className="px-5 py-4 font-bold text-slate-400">{customerPager.offset + idx + 1}</td>
+                          <td data-label="Customer Name" className="px-5 py-4 font-bold text-slate-900 uppercase">{cust.customerName}</td>
+                          <td data-label="Vehicle Number" className="px-5 py-4 font-bold text-indigo-700 uppercase">{cust.vehicleNumber}</td>
+                          <td data-label="Vehicle Model" className="px-5 py-4 text-slate-700 uppercase">{cust.vehicleModel}</td>
+                          <td data-label="Bills" className="px-5 py-4 text-center">
                             <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-slate-100 text-slate-800">
                               {cust.billsCount}
                             </span>
                           </td>
-                          <td className="px-5 py-4 text-right font-extrabold text-slate-900">
+                          <td data-label="Total Billed" className="px-5 py-4 text-right font-extrabold text-slate-900">
                             ₹{cust.totalBilled.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </td>
-                          <td className="px-5 py-4 text-right font-extrabold text-emerald-700">
+                          <td data-label="Amount Received" className="px-5 py-4 text-right font-extrabold text-emerald-700">
                             ₹{cust.totalReceived.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </td>
-                          <td className="px-5 py-4 text-right font-extrabold text-rose-600">
+                          <td data-label="Pending Amount" className="px-5 py-4 text-right font-extrabold text-rose-600">
                             ₹{cust.totalPending.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </td>
-                          <td className="px-5 py-4 text-center text-xs font-semibold text-slate-500">{cust.lastBillDate}</td>
-                          <td className="px-5 py-4 text-center">
+                          <td data-label="Last Bill Date" className="px-5 py-4 text-center text-xs font-semibold text-slate-500">{cust.lastBillDate}</td>
+                          <td data-label="Actions" className="px-5 py-4 text-center">
                             <button
                               onClick={() => handleOpenCustomerDrilldown(cust.vehicleNumber)}
                               className="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-colors inline-flex items-center space-x-1 shadow-xs"
@@ -937,7 +992,7 @@ export const Reports: React.FC = () => {
             </div>
 
             <div className="flex-1 overflow-y-auto">
-              <table className="w-full text-left text-sm text-slate-600">
+              <table className="responsive-table w-full text-left text-sm text-slate-600">
                 <thead className="bg-slate-800 text-white font-bold uppercase text-xs">
                   <tr>
                     <th className="px-4 py-2.5">Bill No</th>
@@ -963,15 +1018,15 @@ export const Reports: React.FC = () => {
                         }}
                         className="hover:bg-indigo-50/50 cursor-pointer transition-colors"
                       >
-                        <td className="px-4 py-3 font-bold text-indigo-700">{c.vehicleNumber}</td>
-                        <td className="px-4 py-3">
+                        <td data-label="Bill No" className="px-4 py-3 font-bold text-indigo-700">{c.vehicleNumber}</td>
+                        <td data-label="Customer / Vehicle" className="px-4 py-3">
                           <div className="font-bold text-slate-900 uppercase">{c.customerName}</div>
                           <div className="text-xs text-slate-400">{c.vehicleModel}</div>
                         </td>
-                        <td className="px-4 py-3 text-right font-extrabold text-slate-900">₹{c.totalBilled.toLocaleString('en-IN')}</td>
-                        <td className="px-4 py-3 text-right font-extrabold text-emerald-700">₹{c.totalReceived.toLocaleString('en-IN')}</td>
-                        <td className="px-4 py-3 text-right font-extrabold text-rose-600">₹{c.totalPending.toLocaleString('en-IN')}</td>
-                        <td className="px-4 py-3 text-center">
+                        <td data-label="Total" className="px-4 py-3 text-right font-extrabold text-slate-900">₹{c.totalBilled.toLocaleString('en-IN')}</td>
+                        <td data-label="Received" className="px-4 py-3 text-right font-extrabold text-emerald-700">₹{c.totalReceived.toLocaleString('en-IN')}</td>
+                        <td data-label="Pending" className="px-4 py-3 text-right font-extrabold text-rose-600">₹{c.totalPending.toLocaleString('en-IN')}</td>
+                        <td data-label="Action" className="px-4 py-3 text-center">
                           <span className="px-2 py-1 bg-indigo-600 text-white text-xs font-bold rounded-lg shadow-xs">
                             View Bills
                           </span>
@@ -1060,7 +1115,7 @@ export const Reports: React.FC = () => {
                   <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Chronological Bill History</h4>
 
                   <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                    <table className="w-full text-left text-xs text-slate-600">
+                    <table className="responsive-table w-full text-left text-xs text-slate-600">
                       <thead className="bg-slate-800 text-white font-bold uppercase">
                         <tr>
                           <th className="px-4 py-2.5">Date</th>
@@ -1075,25 +1130,25 @@ export const Reports: React.FC = () => {
                       <tbody className="divide-y divide-slate-200 font-medium">
                         {customerDetailReport.bills.map((bill) => (
                           <tr key={bill.id} className="hover:bg-slate-50 transition-colors">
-                            <td className="px-4 py-3 font-bold text-slate-900">{bill.bill_date}</td>
-                            <td className="px-4 py-3 font-extrabold text-indigo-600">#{formatBillNo(bill.bill_no)}</td>
-                            <td className="px-4 py-3">
+                            <td data-label="Date" className="px-4 py-3 font-bold text-slate-900">{bill.bill_date}</td>
+                            <td data-label="Bill No" className="px-4 py-3 font-extrabold text-indigo-600">#{formatBillNo(bill.bill_no)}</td>
+                            <td data-label="Products / Services" className="px-4 py-3">
                               <div className="text-slate-900 font-bold uppercase truncate max-w-[240px]">
                                 {bill.items && bill.items.length > 0
                                   ? bill.items.map((i) => i.product_name).join(', ')
                                   : 'General Services'}
                               </div>
                             </td>
-                            <td className="px-4 py-3 text-right font-extrabold text-slate-900">
+                            <td data-label="Bill Amount" className="px-4 py-3 text-right font-extrabold text-slate-900">
                               ₹{bill.total_amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                             </td>
-                            <td className="px-4 py-3 text-right font-extrabold text-emerald-700">
+                            <td data-label="Received" className="px-4 py-3 text-right font-extrabold text-emerald-700">
                               ₹{bill.advance_amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                             </td>
-                            <td className="px-4 py-3 text-right font-extrabold text-rose-600">
+                            <td data-label="Pending" className="px-4 py-3 text-right font-extrabold text-rose-600">
                               ₹{bill.balance_amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                             </td>
-                            <td className="px-4 py-3 text-center">
+                            <td data-label="Action" className="px-4 py-3 text-center">
                               <button
                                 onClick={() => setDrilledBill(bill)}
                                 className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[11px] font-bold transition-colors shadow-xs"
